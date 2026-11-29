@@ -917,4 +917,22 @@
     <string name="api23_requirement_dialog_title">NewPipe is dropping support for Android 5</string>
     <string name="api23_requirement_dialog_message">Unfortunately NewPipe depends on a few libraries that dropped support for Android 5.0 and 5.1. The next NewPipe release will therefore only work on devices with Android 6 or higher, sadly. Read more in the blogpost.</string>
     <string name="api23_requirement_dialog_blogpost">Blogpost</string>
+    <string name="cast_on_device">Casting to %1$s</string>
+    <string name="cast_previous">Previous video</string>
+    <string name="cast_next">Next video</string>
+    <string name="cast_active_blocked">Casting: nothing can be played on the phone</string>
+    <string name="cast_replace_title">Casting in progress</string>
+    <string name="cast_replace_message">Play \"%1$s\" on %2$s instead of the current video?</string>
+    <string name="cast_send">Cast it</string>
+    <string name="cast_remote">Remote control</string>
+    <string name="cast_status_line">%1$s · %2$s</string>
+    <string name="cast_state_loading">Loading…</string>
+    <string name="cast_state_playing">Playing</string>
+    <string name="cast_state_paused">Paused</string>
+    <string name="cast_state_finished">Finished</string>
+    <string name="cast_state_error">Error</string>
+    <string name="cast_gesture_hint">Double tap the left or right side to skip 10 seconds</string>
+    <string name="cast_timeline">Timeline</string>
+    <string name="cast_volume">Chromecast volume</string>
+    <string name="cast_stop_casting">Stop casting</string>
 </resources>

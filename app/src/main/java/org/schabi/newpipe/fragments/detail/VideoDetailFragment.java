@@ -65,6 +65,8 @@ import com.google.android.material.tabs.TabLayout;
 
 import org.schabi.newpipe.App;
 import org.schabi.newpipe.R;
+import org.schabi.newpipe.cast.CastGate;
+import org.schabi.newpipe.cast.CastSession;
 import org.schabi.newpipe.cast.CastStreamDialog;
 import org.schabi.newpipe.database.stream.model.StreamEntity;
 import org.schabi.newpipe.databinding.FragmentVideoDetailBinding;
@@ -104,6 +106,7 @@ import org.schabi.newpipe.player.helper.PlayerHolder;
 import org.schabi.newpipe.player.playqueue.PlayQueue;
 import org.schabi.newpipe.player.playqueue.PlayQueueItem;
 import org.schabi.newpipe.player.playqueue.SinglePlayQueue;
+import org.schabi.newpipe.player.playqueue.StaticPlayQueue;
 import org.schabi.newpipe.player.ui.MainPlayerUi;
 import org.schabi.newpipe.player.ui.VideoPlayerUi;
 import org.schabi.newpipe.util.Constants;
@@ -518,10 +521,21 @@ public final class VideoDetailFragment
         binding.detailControlsPlayWithKodi.setOnClickListener(makeOnClickListener(info ->
                 KoreUtils.playWithKore(requireContext(), Uri.parse(info.getUrl()))));
         binding.detailControlsCast.setOnClickListener(makeOnClickListener(info -> {
-            if (isPlayerAvailable()) {
-                player.pause(); // the video is going to play on the Chromecast instead
+            if (interceptedByCast(false)) {
+                return;
             }
-            CastStreamDialog.show(requireActivity(), info);
+            final PlayQueue queue = queueToCast(info);
+            double startSeconds = 0;
+            if (isPlayerAvailable() && !player.exoPlayerIsNull()
+                    && player.getPlayQueue() != null && player.getPlayQueue().getItem() != null
+                    && player.getPlayQueue().getItem().getUrl()
+                    .equals(queue.getItem().getUrl())) {
+                // continue from where the phone is
+                startSeconds = player.getExoPlayer().getCurrentPosition() / 1000.0;
+                player.pause();
+            }
+            CastStreamDialog.show(requireActivity(), queue.getStreams(), queue.getIndex(),
+                    info, startSeconds);
         }));
         if (DEBUG) {
             binding.detailControlsCrashThePlayer.setOnClickListener(v ->
@@ -1067,7 +1081,58 @@ public final class VideoDetailFragment
         }
     }
 
+    /**
+     * While casting nothing is played on the phone: the question of what to do is asked instead.
+     *
+     * @param append whether the video was going to be added to the queue
+     * @return true if casting
+     */
+    private boolean interceptedByCast(final boolean append) {
+        if (!CastSession.isCasting()) {
+            return false;
+        }
+        if (currentInfo != null) {
+            if (append) {
+                CastGate.interceptEnqueue(activity, new SinglePlayQueue(currentInfo), false);
+            } else {
+                CastGate.intercept(activity, queueToCast(currentInfo));
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Returns the list that contains a video, e.g. the playlist that is being played, so that
+     * the other videos can be reached while casting.
+     *
+     * @param info the video
+     * @return a copy of the list, positioned on the video
+     */
+    private PlayQueue queueToCast(final StreamInfo info) {
+        final List<PlayQueue> candidates = new ArrayList<>();
+        if (isPlayerAvailable() && player.getPlayQueue() != null) {
+            candidates.add(player.getPlayQueue());
+        }
+        if (playQueue != null) {
+            candidates.add(playQueue);
+        }
+        for (final PlayQueue candidate : candidates) {
+            final List<PlayQueueItem> items = candidate.getStreams();
+            for (int i = 0; i < items.size(); i++) {
+                final String itemUrl = items.get(i).getUrl();
+                if (itemUrl.equals(info.getUrl()) || itemUrl.equals(info.getOriginalUrl())) {
+                    return new StaticPlayQueue(items, i);
+                }
+            }
+        }
+        return new SinglePlayQueue(info);
+    }
+
     private void openBackgroundPlayer(final boolean append) {
+        if (interceptedByCast(append)) {
+            return;
+        }
+
         final boolean useExternalAudioPlayer = PreferenceManager
                 .getDefaultSharedPreferences(activity)
                 .getBoolean(activity.getString(R.string.use_external_audio_player_key), false);
@@ -1087,6 +1152,10 @@ public final class VideoDetailFragment
     }
 
     private void openPopupPlayer(final boolean append) {
+        if (interceptedByCast(append)) {
+            return;
+        }
+
         if (!PermissionHelper.isPopupEnabledElseAsk(activity)) {
             return;
         }
@@ -1118,6 +1187,10 @@ public final class VideoDetailFragment
      *                                       in landscape and screen orientation is locked
      */
     public void openVideoPlayer(final boolean directlyFullscreenIfApplicable) {
+        if (interceptedByCast(false)) {
+            return;
+        }
+
         if (directlyFullscreenIfApplicable
                 && !DeviceUtils.isLandscape(requireContext())
                 && PlayerHelper.globalScreenOrientationLocked(requireContext())) {

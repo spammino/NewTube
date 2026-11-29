@@ -60,6 +60,7 @@ import androidx.preference.PreferenceManager;
 
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 
+import org.schabi.newpipe.cast.CastGate;
 import org.schabi.newpipe.cast.CastTestDialog;
 import org.schabi.newpipe.databinding.ActivityMainBinding;
 import org.schabi.newpipe.databinding.DrawerHeaderBinding;
@@ -587,7 +588,16 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
+    public boolean onKeyUp(final int keyCode, final KeyEvent event) {
+        return CastGate.handleVolumeKey(event) || super.onKeyUp(keyCode, event);
+    }
+
+    @Override
     public boolean onKeyDown(final int keyCode, final KeyEvent event) {
+        // while casting, the volume buttons change the volume of the Chromecast
+        if (CastGate.handleVolumeKey(event)) {
+            return true;
+        }
         final Fragment fragment = getSupportFragmentManager()
                 .findFragmentById(R.id.fragment_player_holder);
         if (fragment instanceof OnKeyDownListener

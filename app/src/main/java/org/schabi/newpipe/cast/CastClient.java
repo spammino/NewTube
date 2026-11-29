@@ -75,6 +75,21 @@ public final class CastClient implements Closeable {
          * @param reason why it ended, or {@code null} if it was closed locally
          */
         void onClosed(IOException reason);
+
+        /**
+         * Called on the reader thread when the media receiver is closed on the Chromecast, for
+         * example because it was stopped from another device.
+         */
+        default void onReceiverClosed() {
+        }
+
+        /**
+         * Called on the reader thread whenever the Chromecast reports its volume.
+         *
+         * @param level the volume, from 0.0 to 1.0
+         */
+        default void onVolume(double level) {
+        }
     }
 
     /** Receives a readable trace of the messages exchanged with the Chromecast. */
@@ -211,6 +226,23 @@ public final class CastClient implements Closeable {
      */
     public MediaStatus load(final String url, final String contentType, final boolean autoplay,
                             final double startSeconds) throws IOException {
+        return load(url, contentType, autoplay, startSeconds, null);
+    }
+
+    /**
+     * Starts playing a video, with the information shown about it.
+     *
+     * @param url          address of the video or of a DASH/HLS manifest, reachable by the
+     *                     Chromecast
+     * @param contentType  e.g. "video/mp4" or "application/dash+xml"
+     * @param autoplay     whether to start playing as soon as it is loaded
+     * @param startSeconds where to start from
+     * @param metadata     made with {@link #metadata}, may be null
+     * @return the first status reported by the Chromecast, or {@code null} if it reported none
+     */
+    public MediaStatus load(final String url, final String contentType, final boolean autoplay,
+                            final double startSeconds, final JSONObject metadata)
+            throws IOException {
         final String transport;
         final String session;
         synchronized (applicationLock) {
@@ -224,13 +256,43 @@ public final class CastClient implements Closeable {
                 "streamType", "BUFFERED");
         final JSONObject payload = json("type", "LOAD", "sessionId", session,
                 "autoplay", autoplay, "currentTime", startSeconds, "media", media);
+        if (metadata != null) {
+            put(media, "metadata", metadata);
+        }
         if (richMessages) {
-            put(media, "metadata", new JSONObject());
+            if (metadata == null) {
+                put(media, "metadata", new JSONObject());
+            }
             put(payload, "customData", new JSONObject());
         }
         final JSONObject response =
                 request(transport, CastConnection.NS_MEDIA, payload, LOAD_TIMEOUT_MS);
         return parseMediaStatus(response);
+    }
+
+    /**
+     * Describes a video, so that the Chromecast can show its title and picture.
+     *
+     * @param title    the title of the video
+     * @param subtitle e.g. the name of the channel, may be null
+     * @param imageUrl address of the thumbnail, may be null
+     * @return the description, in the format of the Cast protocol
+     */
+    static JSONObject metadata(final String title, final String subtitle,
+                               final String imageUrl) {
+        final JSONObject metadata = json("metadataType", 0, "title", title);
+        if (subtitle != null) {
+            put(metadata, "subtitle", subtitle);
+        }
+        if (imageUrl != null) {
+            put(metadata, "images", new JSONArray().put(json("url", imageUrl)));
+        }
+        return metadata;
+    }
+
+    /** Asks for the playback state, which then reaches the listener. */
+    public void requestStatus() throws IOException {
+        mediaRequest("GET_STATUS", null);
     }
 
     public void play() throws IOException {
@@ -380,11 +442,18 @@ public final class CastClient implements Closeable {
         } else if ("CLOSE".equals(type) && message.namespace.equals(
                 CastConnection.NS_CONNECTION)) {
             // the receiver app was closed (e.g. someone cast something else)
+            final boolean wasRunning;
             synchronized (applicationLock) {
-                transportId = null;
-                sessionId = null;
+                wasRunning = transportId != null && transportId.equals(message.sourceId);
+                if (wasRunning) {
+                    transportId = null;
+                    sessionId = null;
+                }
             }
-            mediaSessionId = -1;
+            if (wasRunning) {
+                mediaSessionId = -1;
+                listener.onReceiverClosed();
+            }
         }
 
         final int requestId = json.optInt("requestId", 0);
@@ -416,13 +485,23 @@ public final class CastClient implements Closeable {
             }
         }
 
+        final boolean receiverClosed;
         synchronized (applicationLock) {
+            receiverClosed = transportId != null && newTransport == null;
             transportId = newTransport;
             sessionId = newSession;
             applicationLock.notifyAll();
         }
         if (newTransport == null) {
             mediaSessionId = -1;
+        }
+
+        final JSONObject volume = status == null ? null : status.optJSONObject("volume");
+        if (volume != null && volume.has("level")) {
+            listener.onVolume(volume.optDouble("level", 0));
+        }
+        if (receiverClosed) {
+            listener.onReceiverClosed();
         }
     }
 

@@ -857,4 +857,22 @@
     <string name="api23_requirement_dialog_blogpost">Post del blog</string>
     <string name="channel_tab_podcasts">Podcast</string>
     <string name="channel_tab_courses">Corsi</string>
+    <string name="cast_on_device">In trasmissione su %1$s</string>
+    <string name="cast_previous">Video precedente</string>
+    <string name="cast_next">Video successivo</string>
+    <string name="cast_active_blocked">Cast in corso: non è possibile riprodurre sul telefono</string>
+    <string name="cast_replace_title">Cast in corso</string>
+    <string name="cast_replace_message">Trasmettere \"%1$s\" su %2$s al posto del video attuale?</string>
+    <string name="cast_send">Trasmetti</string>
+    <string name="cast_remote">Telecomando</string>
+    <string name="cast_status_line">%1$s · %2$s</string>
+    <string name="cast_state_loading">Caricamento…</string>
+    <string name="cast_state_playing">In riproduzione</string>
+    <string name="cast_state_paused">In pausa</string>
+    <string name="cast_state_finished">Terminato</string>
+    <string name="cast_state_error">Errore</string>
+    <string name="cast_gesture_hint">Doppio tocco a sinistra o a destra per saltare 10 secondi</string>
+    <string name="cast_timeline">Avanzamento</string>
+    <string name="cast_volume">Volume del Chromecast</string>
+    <string name="cast_stop_casting">Interrompi trasmissione</string>
 </resources>

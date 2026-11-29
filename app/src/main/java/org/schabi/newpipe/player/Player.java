@@ -84,6 +84,7 @@ import com.google.android.exoplayer2.video.VideoSize;
 
 import org.schabi.newpipe.MainActivity;
 import org.schabi.newpipe.R;
+import org.schabi.newpipe.cast.CastSession;
 import org.schabi.newpipe.databinding.PlayerBinding;
 import org.schabi.newpipe.error.ErrorInfo;
 import org.schabi.newpipe.error.ErrorUtil;
@@ -633,7 +634,7 @@ public final class Player implements PlaybackListener, Listener {
                 .setUsePlatformDiagnostics(false)
                 .build();
         simpleExoPlayer.addListener(this);
-        simpleExoPlayer.setPlayWhenReady(playOnReady);
+        simpleExoPlayer.setPlayWhenReady(playOnReady && !CastSession.isCasting());
         simpleExoPlayer.setSeekParameters(PlayerHelper.getSeekParameters(context));
         simpleExoPlayer.setWakeMode(C.WAKE_MODE_NETWORK);
         simpleExoPlayer.setHandleAudioBecomingNoisy(true);
@@ -1055,6 +1056,11 @@ public final class Player implements PlaybackListener, Listener {
             Log.d(TAG, "ExoPlayer - onPlayWhenReadyChanged() called with: "
                     + "playWhenReady = [" + playWhenReady + "], "
                     + "reason = [" + reason + "]");
+        }
+        // whatever asked for it, nothing is played on the phone while casting
+        if (playWhenReady && CastSession.isCasting() && !exoPlayerIsNull()) {
+            simpleExoPlayer.pause();
+            return;
         }
         final int playbackState = exoPlayerIsNull()
                 ? com.google.android.exoplayer2.Player.STATE_IDLE
@@ -1751,7 +1757,8 @@ public final class Player implements PlaybackListener, Listener {
         if (DEBUG) {
             Log.d(TAG, "play() called");
         }
-        if (audioReactor == null || playQueue == null || exoPlayerIsNull()) {
+        if (audioReactor == null || playQueue == null || exoPlayerIsNull()
+                || CastSession.isCasting()) {
             return;
         }
 

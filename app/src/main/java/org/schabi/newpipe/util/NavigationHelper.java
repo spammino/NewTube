@@ -32,6 +32,8 @@ import org.schabi.newpipe.MainActivity;
 import org.schabi.newpipe.NewPipeDatabase;
 import org.schabi.newpipe.R;
 import org.schabi.newpipe.RouterActivity;
+import org.schabi.newpipe.cast.CastGate;
+import org.schabi.newpipe.cast.CastSession;
 import org.schabi.newpipe.database.feed.model.FeedGroupEntity;
 import org.schabi.newpipe.download.DownloadActivity;
 import org.schabi.newpipe.error.ErrorUtil;
@@ -144,6 +146,10 @@ public final class NavigationHelper {
     public static void playOnPopupPlayer(final Context context,
                                          final PlayQueue queue,
                                          final boolean resumePlayback) {
+        if (CastGate.intercept(context, queue)) {
+            return;
+        }
+
         if (!PermissionHelper.isPopupEnabledElseAsk(context)) {
             return;
         }
@@ -160,6 +166,10 @@ public final class NavigationHelper {
     public static void playOnBackgroundPlayer(final Context context,
                                               final PlayQueue queue,
                                               final boolean resumePlayback) {
+        if (CastGate.intercept(context, queue)) {
+            return;
+        }
+
         Toast.makeText(context, R.string.background_player_playing_toast, Toast.LENGTH_SHORT)
                 .show();
 
@@ -174,6 +184,10 @@ public final class NavigationHelper {
     public static void enqueueOnPlayer(final Context context,
                                        final PlayQueue queue,
                                        final PlayerType playerType) {
+        if (CastGate.interceptEnqueue(context, queue, false)) {
+            return;
+        }
+
         if (playerType == PlayerType.POPUP && !PermissionHelper.isPopupEnabledElseAsk(context)) {
             return;
         }
@@ -206,6 +220,10 @@ public final class NavigationHelper {
 
     /* ENQUEUE NEXT */
     public static void enqueueNextOnPlayer(final Context context, final PlayQueue queue) {
+        if (CastGate.interceptEnqueue(context, queue, true)) {
+            return;
+        }
+
         PlayerType playerType = PlayerHolder.getInstance().getType();
         if (playerType == null) {
             Log.e(TAG, "Enqueueing next but no player is open; defaulting to background player");
@@ -271,6 +289,12 @@ public final class NavigationHelper {
                                             @Nullable final String name,
                                             @Nullable final String artist,
                                             @NonNull final Stream stream) {
+        if (CastSession.isCasting()) {
+            // an external player would play on the phone too
+            Toast.makeText(context, R.string.cast_active_blocked, Toast.LENGTH_SHORT).show();
+            return;
+        }
+
         final DeliveryMethod deliveryMethod = stream.getDeliveryMethod();
         final String mimeType;
 
