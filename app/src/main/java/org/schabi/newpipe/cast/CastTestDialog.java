@@ -129,7 +129,7 @@ public final class CastTestDialog {
         }
     }
 
-    private static void showTrace(final Activity activity, final String trace) {
+    static void showTrace(final Activity activity, final String trace) {
         activity.runOnUiThread(() -> new AlertDialog.Builder(activity)
                 .setTitle(R.string.cast_test_log_title)
                 .setMessage(trace)

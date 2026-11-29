@@ -65,6 +65,7 @@ import com.google.android.material.tabs.TabLayout;
 
 import org.schabi.newpipe.App;
 import org.schabi.newpipe.R;
+import org.schabi.newpipe.cast.CastStreamDialog;
 import org.schabi.newpipe.database.stream.model.StreamEntity;
 import org.schabi.newpipe.databinding.FragmentVideoDetailBinding;
 import org.schabi.newpipe.download.DownloadDialog;
@@ -516,6 +517,12 @@ public final class VideoDetailFragment
                 ShareUtils.openUrlInBrowser(requireContext(), info.getUrl())));
         binding.detailControlsPlayWithKodi.setOnClickListener(makeOnClickListener(info ->
                 KoreUtils.playWithKore(requireContext(), Uri.parse(info.getUrl()))));
+        binding.detailControlsCast.setOnClickListener(makeOnClickListener(info -> {
+            if (isPlayerAvailable()) {
+                player.pause(); // the video is going to play on the Chromecast instead
+            }
+            CastStreamDialog.show(requireActivity(), info);
+        }));
         if (DEBUG) {
             binding.detailControlsCrashThePlayer.setOnClickListener(v ->
                     VideoDetailPlayerCrasher.onCrashThePlayer(requireContext(), player));
@@ -2112,6 +2119,7 @@ public final class VideoDetailFragment
             binding.detailControlsShare.setBackgroundColor(transparent);
             binding.detailControlsOpenInBrowser.setBackgroundColor(transparent);
             binding.detailControlsPlayWithKodi.setBackgroundColor(transparent);
+            binding.detailControlsCast.setBackgroundColor(transparent);
         }
         if (DeviceUtils.isDesktopMode(getContext())) {
             // Remove the "hover" overlay (since it is visible on all mouse events and interferes

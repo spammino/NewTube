@@ -39,7 +39,7 @@ final class CastProxyServer {
     private static final Pattern RANGE = Pattern.compile("bytes=(\\d*)-(\\d*)");
 
     /** Where the content comes from. */
-    private interface Source {
+    interface Source {
         /**
          * Opens the content.
          *
@@ -52,7 +52,7 @@ final class CastProxyServer {
     }
 
     /** The answer of a {@link Source}: the head of the HTTP response and, for GET, the body. */
-    private static final class Answer implements Closeable {
+    static final class Answer implements Closeable {
         private final int status;
         private final String message;
         private final String contentType;
@@ -62,9 +62,9 @@ final class CastProxyServer {
         private InputStream body;
         private Runnable onClose;
 
-        private Answer(final int status, final String message, final String contentType,
-                       final String contentLength, final String contentRange,
-                       final String acceptRanges) {
+        Answer(final int status, final String message, final String contentType,
+               final String contentLength, final String contentRange,
+               final String acceptRanges) {
             this.status = status;
             this.message = message == null ? "" : message;
             this.contentType = contentType;
@@ -73,7 +73,7 @@ final class CastProxyServer {
             this.acceptRanges = acceptRanges;
         }
 
-        private Answer withBody(final InputStream newBody, final Runnable newOnClose) {
+        Answer withBody(final InputStream newBody, final Runnable newOnClose) {
             this.body = newBody;
             this.onClose = newOnClose;
             return this;
@@ -134,7 +134,7 @@ final class CastProxyServer {
         return start(new BytesSource(data, contentType), logger);
     }
 
-    private static CastProxyServer start(final Source source, final CastClient.Logger logger)
+    static CastProxyServer start(final Source source, final CastClient.Logger logger)
             throws IOException {
         final byte[] random = new byte[SECRET_BYTES];
         new SecureRandom().nextBytes(random);
