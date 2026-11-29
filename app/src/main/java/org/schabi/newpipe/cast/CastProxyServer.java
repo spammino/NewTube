@@ -14,7 +14,10 @@ import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -22,8 +25,9 @@ import java.util.regex.Pattern;
 /**
  * A tiny web server that runs on the phone for as long as it is casting. The Chromecast asks it
  * for the video, and it takes the video either from a real address, which it fetches and passes
- * on, or from memory. It adds the headers that the Chromecast's receiver needs (CORS) and
- * supports partial requests (Range).
+ * on, or from memory. It can serve more than one file at once. It
+ * adds the headers that the Chromecast's receiver needs (CORS) and supports partial requests
+ * (Range).
  * <p>
  * It only answers to devices of the local network, and only for an address that contains a random
  * secret, which is known only to the Chromecast it is given to.
@@ -93,15 +97,20 @@ final class CastProxyServer {
         }
     }
 
-    private final Source source;
+    private static final String SINGLE_FILE_NAME = "video.mp4";
+
+    private final Map<String, Source> files;
+    private final String mainFile;
     private final CastClient.Logger logger;
     private final ServerSocket serverSocket;
     private final String secret;
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
-    private CastProxyServer(final Source source, final CastClient.Logger logger,
+    private CastProxyServer(final Map<String, Source> files, final String mainFile,
+                            final CastClient.Logger logger,
                             final ServerSocket serverSocket, final String secret) {
-        this.source = source;
+        this.files = new HashMap<>(files);
+        this.mainFile = mainFile;
         this.logger = logger;
         this.serverSocket = serverSocket;
         this.secret = secret;
@@ -136,6 +145,22 @@ final class CastProxyServer {
 
     static CastProxyServer start(final Source source, final CastClient.Logger logger)
             throws IOException {
+        return start(Collections.singletonMap(SINGLE_FILE_NAME, source), SINGLE_FILE_NAME,
+                logger);
+    }
+
+    /**
+     * Starts a server with several files, all in the same folder, so that they can refer to
+     * each other with relative addresses.
+     *
+     * @param files    the content of each file, by file name
+     * @param mainFile the name of the file whose address {@link #getUrl} returns
+     * @param logger   receives a trace of the requests, may be null
+     * @return the running server
+     * @throws IOException if no port is available
+     */
+    static CastProxyServer start(final Map<String, Source> files, final String mainFile,
+                                 final CastClient.Logger logger) throws IOException {
         final byte[] random = new byte[SECRET_BYTES];
         new SecureRandom().nextBytes(random);
         final StringBuilder secret = new StringBuilder();
@@ -143,8 +168,8 @@ final class CastProxyServer {
             secret.append(String.format(Locale.ROOT, "%02x", b));
         }
 
-        final CastProxyServer server =
-                new CastProxyServer(source, logger, new ServerSocket(0), secret.toString());
+        final CastProxyServer server = new CastProxyServer(files, mainFile, logger,
+                new ServerSocket(0), secret.toString());
         final Thread acceptor = new Thread(server::acceptLoop, "cast-proxy");
         acceptor.setDaemon(true);
         acceptor.start();
@@ -174,7 +199,16 @@ final class CastProxyServer {
     }
 
     String getPath() {
-        return "/" + secret + ".mp4";
+        return getFolder() + mainFile;
+    }
+
+    private String getFolder() {
+        return "/" + secret + "/";
+    }
+
+    private Source findSource(final String path) {
+        return path.startsWith(getFolder())
+                ? files.get(path.substring(getFolder().length())) : null;
     }
 
     void stop() {
@@ -236,12 +270,13 @@ final class CastProxyServer {
             final String path = parts.length > 1 ? parts[1] : "";
             log("proxy <- " + requestLine + (range == null ? "" : " [Range: " + range + "]"));
 
+            final Source source = findSource(path);
             if ("OPTIONS".equals(method)) {
                 writeHead(out, new Answer(204, "No Content", null, null, null, null));
-            } else if (!path.equals(getPath())) {
+            } else if (source == null) {
                 writeHead(out, new Answer(404, "Not Found", null, null, null, null));
             } else if ("GET".equals(method) || "HEAD".equals(method)) {
-                relay(out, method, range);
+                relay(out, source, method, range);
             } else {
                 writeHead(out, new Answer(405, "Method Not Allowed", null, null, null, null));
             }
@@ -251,8 +286,8 @@ final class CastProxyServer {
         }
     }
 
-    private void relay(final OutputStream out, final String method, final String range)
-            throws IOException {
+    private void relay(final OutputStream out, final Source source, final String method,
+                       final String range) throws IOException {
         try (Answer answer = source.open(method, range)) {
             log("proxy -> " + answer.status + " " + answer.message + " ("
                     + answer.contentLength + " bytes)");
@@ -334,11 +369,11 @@ final class CastProxyServer {
     }
 
     /** Serves content that is already in memory. */
-    private static final class BytesSource implements Source {
+    static final class BytesSource implements Source {
         private final byte[] data;
         private final String contentType;
 
-        private BytesSource(final byte[] data, final String contentType) {
+        BytesSource(final byte[] data, final String contentType) {
             this.data = data;
             this.contentType = contentType;
         }

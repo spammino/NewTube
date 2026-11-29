@@ -10,13 +10,19 @@ import androidx.appcompat.app.AlertDialog;
 import org.schabi.newpipe.R;
 import org.schabi.newpipe.extractor.MediaFormat;
 import org.schabi.newpipe.extractor.services.youtube.ItagItem;
+import org.schabi.newpipe.extractor.stream.AudioStream;
 import org.schabi.newpipe.extractor.stream.DeliveryMethod;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
+import org.schabi.newpipe.extractor.stream.StreamType;
 import org.schabi.newpipe.extractor.stream.VideoStream;
+import org.schabi.newpipe.util.ListHelper;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -29,7 +35,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class CastStreamDialog {
 
     private static final String CONTENT_TYPE = "video/mp4";
-    private static final long LOG_DELAY_MS = 6000;
+    private static final long LOG_DELAY_MS = 15_000;
+    private static final String MANIFEST_NAME = "manifest.mpd";
+    private static final String VIDEO_NAME = "video.mp4";
+    private static final String AUDIO_NAME = "audio.m4a";
+    // the limits of the first Chromecasts for H.264: 1080p up to 30 fps, 720p up to 60 fps
+    private static final int MAX_HEIGHT = 1080;
+    private static final int MAX_HEIGHT_HIGH_FPS = 720;
+    private static final int HIGH_FPS = 30;
 
     private static CastClient activeClient;
     private static CastProxyServer activeProxy;
@@ -81,14 +94,26 @@ public final class CastStreamDialog {
         final AtomicBoolean problem = new AtomicBoolean(false);
 
         describeStreams(info, trace);
-        final VideoStream stream = pickStream(info);
-        if (stream == null) {
-            trace.append("No usable stream with audio and video was found.\n\n");
+        final DashStreams dash = pickDashStreams(activity, info);
+        final VideoStream muxed = dash == null ? pickStream(info) : null;
+        if (dash == null && muxed == null) {
+            trace.append("No usable stream was found.\n\n");
             toast(activity, activity.getString(R.string.cast_stream_no_stream));
             CastTestDialog.showTrace(activity, trace.toString());
             return;
         }
-        trace.append("Chosen stream: ").append(stream.getResolution()).append("\n\n");
+        final String resolution = dash == null
+                ? muxed.getResolution() : dash.video.getResolution();
+        final String contentType = dash == null ? CONTENT_TYPE : CastDashManifest.CONTENT_TYPE;
+        if (dash == null) {
+            trace.append("Chosen stream: ").append(resolution).append("\n\n");
+        } else {
+            trace.append("Chosen streams (DASH): video ").append(resolution).append(' ')
+                    .append(dash.video.getCodec()).append(", audio ")
+                    .append(dash.audio.getCodec()).append(' ')
+                    .append(dash.audio.getAverageBitrate()).append(" kbps\n\n");
+        }
+        final AtomicBoolean played = new AtomicBoolean(false);
 
         final CastClient.Listener listener = new CastClient.Listener() {
             private String lastShown = "";
@@ -100,6 +125,9 @@ public final class CastStreamDialog {
                     return;
                 }
                 lastShown = text;
+                if ("PLAYING".equals(status.playerState)) {
+                    played.set(true);
+                }
                 if ("IDLE".equals(status.playerState) && "ERROR".equals(status.idleReason)) {
                     problem.set(true);
                     toast(activity, activity.getString(R.string.cast_test_status, text));
@@ -117,16 +145,15 @@ public final class CastStreamDialog {
                 stopActive();
                 final CastClient client = CastClient.connect(device.host, device.port, listener,
                         logger, false);
-                final ItagItem itag = stream.getItagItem();
-                final CastProxyServer proxy = CastProxyServer.start(
-                        new CastYoutubeSource(Uri.parse(stream.getContent()),
-                                itag == null ? 0 : itag.getContentLength(), CONTENT_TYPE, logger),
-                        logger);
+                final CastProxyServer proxy = dash == null
+                        ? CastProxyServer.start(youtubeSource(muxed.getContent(),
+                                muxed.getItagItem(), CONTENT_TYPE, logger), logger)
+                        : startDashProxy(info.getDuration(), dash, logger);
                 setActive(client, proxy);
                 client.launchDefaultReceiver();
-                client.load(proxy.getUrl(client.getLocalAddress()), CONTENT_TYPE, true, 0);
+                client.load(proxy.getUrl(client.getLocalAddress()), contentType, true, 0);
                 toast(activity, activity.getString(R.string.cast_test_started, device.name
-                        + " (" + stream.getResolution() + ")"));
+                        + " (" + resolution + ")"));
             } catch (final IOException e) {
                 problem.set(true);
                 trace.append("ERROR: ").append(e).append("\n\n");
@@ -140,15 +167,115 @@ public final class CastStreamDialog {
                 Thread.currentThread().interrupt();
                 return;
             }
-            if (problem.get()) {
+            if (problem.get() || !played.get()) {
                 CastTestDialog.showTrace(activity, trace.toString());
             }
         }, "cast-stream").start();
     }
 
+    /** A video-only and an audio-only stream, to be played together. */
+    private static final class DashStreams {
+        private final VideoStream video;
+        private final AudioStream audio;
+
+        private DashStreams(final VideoStream video, final AudioStream audio) {
+            this.video = video;
+            this.audio = audio;
+        }
+    }
+
     /**
-     * Chooses the stream to cast: the best one that has video and audio together, in the MP4
-     * format and at a normal address, which every Chromecast can play.
+     * Chooses the separate streams to cast: the best H.264 video that every Chromecast can play,
+     * and the AAC audio in the track that the app prefers.
+     *
+     * @param activity used to read the audio preferences
+     * @param info     the video
+     * @return the streams, or null if they cannot be used
+     */
+    private static DashStreams pickDashStreams(final Activity activity, final StreamInfo info) {
+        if (info.getStreamType() != StreamType.VIDEO_STREAM || info.getDuration() <= 0) {
+            return null;
+        }
+
+        VideoStream video = null;
+        for (final VideoStream stream : info.getVideoOnlyStreams()) {
+            if (!isUsableVideo(stream)) {
+                continue;
+            }
+            if (video == null || height(stream) > height(video)
+                    || (height(stream) == height(video) && stream.getFps() > video.getFps())) {
+                video = stream;
+            }
+        }
+
+        final List<AudioStream> audios = new ArrayList<>();
+        for (final AudioStream stream : info.getAudioStreams()) {
+            if (isUsableAudio(stream)) {
+                audios.add(stream);
+            }
+        }
+        final int audio = audios.isEmpty()
+                ? -1 : ListHelper.getDefaultAudioFormat(activity, audios);
+
+        return video == null || audio < 0 ? null : new DashStreams(video, audios.get(audio));
+    }
+
+    private static boolean isUsableVideo(final VideoStream stream) {
+        final String codec = stream.getCodec();
+        final int maxHeight = stream.getFps() > HIGH_FPS ? MAX_HEIGHT_HIGH_FPS : MAX_HEIGHT;
+        return stream.isUrl() && stream.getDeliveryMethod() == DeliveryMethod.PROGRESSIVE_HTTP
+                && stream.getFormat() == MediaFormat.MPEG_4
+                && codec != null && codec.startsWith("avc1")
+                && height(stream) > 0 && height(stream) <= maxHeight
+                && stream.getInitEnd() > 0 && stream.getIndexEnd() > 0;
+    }
+
+    private static boolean isUsableAudio(final AudioStream stream) {
+        final String codec = stream.getCodec();
+        return stream.isUrl() && stream.getDeliveryMethod() == DeliveryMethod.PROGRESSIVE_HTTP
+                && stream.getFormat() == MediaFormat.M4A
+                && codec != null && codec.startsWith("mp4a")
+                && stream.getInitEnd() > 0 && stream.getIndexEnd() > 0;
+    }
+
+    private static CastProxyServer startDashProxy(final long duration, final DashStreams dash,
+                                                  final CastClient.Logger logger)
+            throws IOException {
+        final VideoStream video = dash.video;
+        final AudioStream audio = dash.audio;
+        final ItagItem audioItag = audio.getItagItem();
+        final String manifest = CastDashManifest.build(duration,
+                new CastDashManifest.Track(VIDEO_NAME, video.getCodec(), video.getBitrate(),
+                        video.getInitStart(), video.getInitEnd(),
+                        video.getIndexStart(), video.getIndexEnd()),
+                video.getWidth(), video.getHeight(), video.getFps(),
+                new CastDashManifest.Track(AUDIO_NAME, audio.getCodec(), audio.getBitrate(),
+                        audio.getInitStart(), audio.getInitEnd(),
+                        audio.getIndexStart(), audio.getIndexEnd()),
+                audioItag == null ? 0 : audioItag.getSampleRate(),
+                audioItag == null ? 0 : audioItag.getAudioChannels());
+
+        final Map<String, CastProxyServer.Source> files = new HashMap<>();
+        files.put(MANIFEST_NAME, new CastProxyServer.BytesSource(
+                manifest.getBytes(StandardCharsets.UTF_8), CastDashManifest.CONTENT_TYPE));
+        files.put(VIDEO_NAME, youtubeSource(video.getContent(), video.getItagItem(),
+                "video/mp4", logger));
+        files.put(AUDIO_NAME, youtubeSource(audio.getContent(), audioItag,
+                "audio/mp4", logger));
+        return CastProxyServer.start(files, MANIFEST_NAME, logger);
+    }
+
+    private static CastProxyServer.Source youtubeSource(final String url, final ItagItem itag,
+                                                        final String contentType,
+                                                        final CastClient.Logger logger) {
+        return new CastYoutubeSource(Uri.parse(url),
+                itag == null ? 0 : itag.getContentLength(), contentType, logger);
+    }
+
+    /**
+     * Chooses the stream to cast when the separate ones cannot be used: the best one that
+     * has video and audio together, in the MP4 format and at a normal address, which every
+     * Chromecast can play.
      *
      * @param info the video
      * @return the stream, or null if there is none that can be used

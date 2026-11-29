@@ -194,7 +194,7 @@
     <string name="cast_test_title">Cast test</string>
     <string name="cast_button">Cast</string>
     <string name="cast_stream_title">Cast to…</string>
-    <string name="cast_stream_no_stream">No video with audio found to cast</string>
+    <string name="cast_stream_no_stream">No compatible stream found to cast</string>
     <string name="cast_test_stop">Stop</string>
     <string name="cast_test_started">Playing on %1$s</string>
     <string name="cast_test_failed">Cast error: %1$s</string>
