@@ -88,7 +88,7 @@ public final class CastClient implements Closeable {
          *
          * @param level the volume, from 0.0 to 1.0
          */
-        default void onVolume(double level) {
+        default void onVolume(final double level) {
         }
     }
 
