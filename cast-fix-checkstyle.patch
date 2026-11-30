@@ -1,0 +1,13 @@
+diff --git a/app/src/main/java/org/schabi/newpipe/cast/CastClient.java b/app/src/main/java/org/schabi/newpipe/cast/CastClient.java
+index 7832bff32..559a374c8 100644
+--- a/app/src/main/java/org/schabi/newpipe/cast/CastClient.java
++++ b/app/src/main/java/org/schabi/newpipe/cast/CastClient.java
+@@ -88,7 +88,7 @@ public final class CastClient implements Closeable {
+          *
+          * @param level the volume, from 0.0 to 1.0
+          */
+-        default void onVolume(double level) {
++        default void onVolume(final double level) {
+         }
+     }
+ 
