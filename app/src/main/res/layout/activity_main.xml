@@ -27,6 +27,14 @@
             app:behavior_peekHeight="0dp"
             app:layout_behavior="org.schabi.newpipe.player.gesture.CustomBottomSheetBehavior" />
 
+        <include
+            layout="@layout/cast_mini_bar"
+            android:id="@+id/cast_mini_bar"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/mini_player_height"
+            android:layout_gravity="bottom"
+            android:visibility="gone" />
+
     </org.schabi.newpipe.views.FocusAwareCoordinator>
 
     <include

@@ -151,8 +151,8 @@ public final class VideoDetailFragment
 
     public static final String ACTION_SHOW_MAIN_PLAYER =
             App.PACKAGE_NAME + ".VideoDetailFragment.ACTION_SHOW_MAIN_PLAYER";
-    public static final String ACTION_HIDE_MAIN_PLAYER =
-            App.PACKAGE_NAME + ".VideoDetailFragment.ACTION_HIDE_MAIN_PLAYER";
+    public static final String ACTION_MINIMIZE_MAIN_PLAYER =
+            App.PACKAGE_NAME + ".VideoDetailFragment.ACTION_MINIMIZE_MAIN_PLAYER";
     public static final String ACTION_PLAYER_STARTED =
             App.PACKAGE_NAME + ".VideoDetailFragment.ACTION_PLAYER_STARTED";
     public static final String ACTION_VIDEO_FRAGMENT_RESUMED =
@@ -1519,8 +1519,8 @@ public final class VideoDetailFragment
                     case ACTION_SHOW_MAIN_PLAYER:
                         bottomSheetBehavior.setState(BottomSheetBehavior.STATE_EXPANDED);
                         break;
-                    case ACTION_HIDE_MAIN_PLAYER:
-                        bottomSheetBehavior.setState(BottomSheetBehavior.STATE_HIDDEN);
+                    case ACTION_MINIMIZE_MAIN_PLAYER:
+                        bottomSheetBehavior.setState(BottomSheetBehavior.STATE_COLLAPSED);
                         break;
                     case ACTION_PLAYER_STARTED:
                         // If the state is not hidden we don't need to show the mini player
@@ -1538,7 +1538,7 @@ public final class VideoDetailFragment
         };
         final IntentFilter intentFilter = new IntentFilter();
         intentFilter.addAction(ACTION_SHOW_MAIN_PLAYER);
-        intentFilter.addAction(ACTION_HIDE_MAIN_PLAYER);
+        intentFilter.addAction(ACTION_MINIMIZE_MAIN_PLAYER);
         intentFilter.addAction(ACTION_PLAYER_STARTED);
         ContextCompat.registerReceiver(activity, broadcastReceiver, intentFilter,
                 ContextCompat.RECEIVER_EXPORTED);

@@ -109,11 +109,11 @@
                         android:layout_marginEnd="8dp"
                         android:background="?attr/selectableItemBackgroundBorderless"
                         android:clickable="true"
-                        android:contentDescription="@string/close"
+                        android:contentDescription="@string/player_minimize"
                         android:focusable="true"
                         android:padding="@dimen/player_main_buttons_padding"
                         android:scaleType="fitXY"
-                        android:src="@drawable/ic_close"
+                        android:src="@drawable/ic_expand_more"
                         android:visibility="gone"
                         app:tint="@color/white"
                         tools:ignore="RtlHardcoded" />

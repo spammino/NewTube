@@ -7,12 +7,15 @@ import android.os.SystemClock;
 import android.util.Log;
 import android.widget.Toast;
 
+import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 
 import org.schabi.newpipe.R;
 import org.schabi.newpipe.extractor.Image;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
+import org.schabi.newpipe.player.playqueue.PlayQueue;
 import org.schabi.newpipe.player.playqueue.PlayQueueItem;
+import org.schabi.newpipe.player.playqueue.StaticPlayQueue;
 import org.schabi.newpipe.util.ExtractorHelper;
 import org.schabi.newpipe.util.image.ImageStrategy;
 
@@ -46,6 +49,22 @@ public final class CastSession {
         void onCastChanged();
     }
 
+    /** The page of a video, to be shown again when the cast stops. */
+    public static final class ReturnPage {
+        public final int serviceId;
+        public final String url;
+        public final String title;
+        public final PlayQueue queue;
+
+        private ReturnPage(final int serviceId, final String url, final String title,
+                           final PlayQueue queue) {
+            this.serviceId = serviceId;
+            this.url = url;
+            this.title = title;
+            this.queue = queue;
+        }
+    }
+
     private static final String TAG = "CastSession";
     private static final long POLL_PERIOD_MS = 4000;
     private static final int MAX_TRACE_LENGTH = 30_000;
@@ -69,6 +88,7 @@ public final class CastSession {
     private volatile CastClient client;
     private CastProxyServer proxy;
     private Disposable fetching;
+    private ReturnPage returnPage;
 
     private String deviceName = "";
     private int index = 0;
@@ -119,6 +139,7 @@ public final class CastSession {
                       final List<PlayQueueItem> items, final int startIndex,
                       final StreamInfo startInfo, final double startSeconds) {
         end();
+        returnPage = null; // another cast starts, there is nothing to go back to
         appContext = context.getApplicationContext();
         active = true;
         final int connection = ++connectionNumber;
@@ -504,11 +525,28 @@ public final class CastSession {
         end();
     }
 
+    /**
+     * Returns, only once, the page of the video that was being cast when the cast stopped.
+     *
+     * @return the page, or null if there is none or it was already returned
+     */
+    @Nullable
+    public ReturnPage takeReturnPage() {
+        final ReturnPage page = returnPage;
+        returnPage = null;
+        return page;
+    }
+
     private void end() {
         if (!active) {
             return;
         }
         active = false;
+        if (!queue.isEmpty()) {
+            final PlayQueueItem current = queue.get(index);
+            returnPage = new ReturnPage(current.getServiceId(), current.getUrl(), getTitle(),
+                    new StaticPlayQueue(new ArrayList<>(queue), index));
+        }
         connectionNumber++;
         loadNumber++;
         loading = false;

@@ -61,6 +61,8 @@ import androidx.preference.PreferenceManager;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 
 import org.schabi.newpipe.cast.CastGate;
+import org.schabi.newpipe.cast.CastMainScreen;
+import org.schabi.newpipe.cast.CastSession;
 import org.schabi.newpipe.cast.CastTestDialog;
 import org.schabi.newpipe.databinding.ActivityMainBinding;
 import org.schabi.newpipe.databinding.DrawerHeaderBinding;
@@ -123,6 +125,8 @@ public class MainActivity extends AppCompatActivity {
 
     private BroadcastReceiver broadcastReceiver;
 
+    private CastMainScreen castMainScreen;
+
     private static final int ITEM_ID_SUBSCRIPTIONS = -1;
     private static final int ITEM_ID_FEED = -2;
     private static final int ITEM_ID_BOOKMARKS = -3;
@@ -175,6 +179,7 @@ public class MainActivity extends AppCompatActivity {
                 .getHeaderView(0));
         toolbarLayoutBinding = mainBinding.toolbarLayout;
         setContentView(mainBinding.getRoot());
+        castMainScreen = new CastMainScreen(this, mainBinding);
 
         if (getSupportFragmentManager().getBackStackEntryCount() == 0) {
             initFragments();
@@ -511,6 +516,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        castMainScreen.destroy();
         super.onDestroy();
         if (!isChangingConfigurations()) {
             StateSaver.clearStateFiles();
@@ -518,6 +524,18 @@ public class MainActivity extends AppCompatActivity {
         if (broadcastReceiver != null) {
             unregisterReceiver(broadcastReceiver);
         }
+    }
+
+    @Override
+    protected void onPostResume() {
+        super.onPostResume();
+        castMainScreen.resume();
+    }
+
+    @Override
+    protected void onPause() {
+        castMainScreen.pause();
+        super.onPause();
     }
 
     @Override
@@ -839,6 +857,12 @@ public class MainActivity extends AppCompatActivity {
                 assert linkType != null;
                 switch (linkType) {
                     case STREAM:
+                        if (CastGate.interceptVideo(this, serviceId, url, title,
+                                peekPlayQueue(intent))) {
+                            break;
+                        }
+                        // this video takes the place of the one of an ended cast
+                        CastSession.get().takeReturnPage();
                         final String intentCacheKey = intent.getStringExtra(
                                 Player.PLAY_QUEUE_KEY);
                         final PlayQueue playQueue = intentCacheKey != null
@@ -880,7 +904,18 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    @Nullable
+    private static PlayQueue peekPlayQueue(final Intent intent) {
+        final String cacheKey = intent.getStringExtra(Player.PLAY_QUEUE_KEY);
+        return cacheKey == null
+                ? null
+                : SerializedCache.getInstance().get(cacheKey, PlayQueue.class);
+    }
+
     private void openMiniPlayerIfMissing() {
+        if (CastSession.isCasting()) {
+            return; // while casting the footer shows the cast
+        }
         final Fragment fragmentPlayer = getSupportFragmentManager()
                 .findFragmentById(R.id.fragment_player_holder);
         if (fragmentPlayer == null) {

@@ -426,6 +426,34 @@ public final class NavigationHelper {
                 .commitAllowingStateLoss();
     }
 
+    /**
+     * Shows the page of a video, expanded, without starting to play it.
+     *
+     * @param fragmentManager of the main activity
+     * @param serviceId       the service of the video
+     * @param url             the address of the video
+     * @param title           the title of the video
+     * @param playQueue       the list the video belongs to
+     */
+    public static void showVideoDetailWithoutPlaying(
+            @NonNull final FragmentManager fragmentManager,
+            final int serviceId,
+            @NonNull final String url,
+            @NonNull final String title,
+            @NonNull final PlayQueue playQueue) {
+        final VideoDetailFragment instance = VideoDetailFragment
+                .getInstance(serviceId, null, title, playQueue);
+        instance.setAutoPlay(false);
+
+        defaultTransaction(fragmentManager)
+                .replace(R.id.fragment_player_holder, instance)
+                .runOnCommit(() -> {
+                    expandMainPlayer(instance.requireActivity());
+                    instance.selectAndLoadVideo(serviceId, url, title, playQueue);
+                })
+                .commit();
+    }
+
     private interface RunnableWithVideoDetailFragment {
         void run(VideoDetailFragment detailFragment);
     }
@@ -437,6 +465,10 @@ public final class NavigationHelper {
                                                @NonNull final String title,
                                                @Nullable final PlayQueue playQueue,
                                                final boolean switchingPlayers) {
+        // while casting, the page of the video is not shown
+        if (CastGate.interceptVideo(context, serviceId, url, title, playQueue)) {
+            return;
+        }
 
         final boolean autoPlay;
         @Nullable final PlayerType playerType = PlayerHolder.getInstance().getType();

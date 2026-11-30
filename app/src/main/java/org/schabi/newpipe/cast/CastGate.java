@@ -12,9 +12,15 @@ import androidx.appcompat.app.AlertDialog;
 import org.schabi.newpipe.R;
 import org.schabi.newpipe.player.playqueue.PlayQueue;
 import org.schabi.newpipe.player.playqueue.PlayQueueItem;
+import org.schabi.newpipe.player.playqueue.SinglePlayQueue;
+import org.schabi.newpipe.util.ExtractorHelper;
 
 import java.util.ArrayList;
 import java.util.List;
+
+import io.reactivex.rxjava3.android.schedulers.AndroidSchedulers;
+import io.reactivex.rxjava3.disposables.Disposable;
+import io.reactivex.rxjava3.schedulers.Schedulers;
 
 /**
  * What the rest of the app asks before doing something that would play on the phone: while
@@ -25,6 +31,7 @@ public final class CastGate {
     private static final double VOLUME_KEY_STEP = 0.05;
 
     private static boolean asking = false;
+    private static Disposable lookUp;
 
     private CastGate() {
     }
@@ -58,25 +65,86 @@ public final class CastGate {
         final Activity activity = findActivity(context);
         if (activity == null || activity.isFinishing()) {
             Toast.makeText(context, R.string.cast_active_blocked, Toast.LENGTH_SHORT).show();
-        } else if (!asking) {
-            asking = true;
-            new AlertDialog.Builder(activity)
-                    .setTitle(R.string.cast_replace_title)
-                    .setMessage(activity.getString(R.string.cast_replace_message,
-                            item.getTitle(), cast.getDeviceName()))
-                    .setPositiveButton(R.string.cast_send, (dialog, which) -> {
-                        cast.play(items, index);
-                        openRemote(activity);
-                    })
-                    .setNeutralButton(R.string.cast_remote,
-                            (dialog, which) -> openRemote(activity))
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setOnDismissListener(dialog -> {
-                        asking = false;
-                    })
-                    .show();
+        } else {
+            ask(activity, item.getTitle(), () -> {
+                cast.play(items, index);
+                openRemote(activity);
+            });
         }
         return true;
+    }
+
+    /**
+     * To be called before opening the page of a video, which is not shown while casting. Asks
+     * whether to play the video on the Chromecast; if it is the one being cast, opens the remote
+     * control.
+     *
+     * @param context   where to show the question
+     * @param serviceId the service of the video
+     * @param url       the address of the video
+     * @param title     the title of the video, possibly empty
+     * @param queue     the list the video was going to be played from, if any
+     * @return true if casting, in which case the page must not be opened
+     */
+    public static boolean interceptVideo(final Context context, final int serviceId,
+                                         @Nullable final String url, final String title,
+                                         @Nullable final PlayQueue queue) {
+        if (!CastSession.isCasting()) {
+            return false;
+        }
+        if ((queue != null && queue.getItem() != null) || url == null) {
+            return intercept(context, queue);
+        }
+
+        final Activity activity = findActivity(context);
+        if (CastSession.get().isCurrent(url)) {
+            openRemote(context);
+        } else if (activity == null || activity.isFinishing()) {
+            Toast.makeText(context, R.string.cast_active_blocked, Toast.LENGTH_SHORT).show();
+        } else {
+            ask(activity, title.isEmpty() ? url : title,
+                    () -> lookUpAndPlay(activity, serviceId, url));
+        }
+        return true;
+    }
+
+    private static void ask(final Activity activity, final String title, final Runnable send) {
+        if (asking) {
+            return;
+        }
+        asking = true;
+        new AlertDialog.Builder(activity)
+                .setTitle(R.string.cast_replace_title)
+                .setMessage(activity.getString(R.string.cast_replace_message,
+                        title, CastSession.get().getDeviceName()))
+                .setPositiveButton(R.string.cast_send, (dialog, which) -> send.run())
+                .setNeutralButton(R.string.cast_remote,
+                        (dialog, which) -> openRemote(activity))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setOnDismissListener(dialog -> {
+                    asking = false;
+                })
+                .show();
+    }
+
+    // only the address is known: the details are needed to make a list with the video
+    private static void lookUpAndPlay(final Activity activity, final int serviceId,
+                                      final String url) {
+        if (lookUp != null) {
+            lookUp.dispose();
+        }
+        lookUp = ExtractorHelper.getStreamInfo(serviceId, url, false)
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(info -> {
+                    if (CastSession.isCasting()) {
+                        final PlayQueue single = new SinglePlayQueue(info);
+                        CastSession.get().play(single.getStreams(), 0);
+                        openRemote(activity);
+                    }
+                }, error -> Toast.makeText(activity.getApplicationContext(),
+                        activity.getString(R.string.cast_test_failed, error.toString()),
+                        Toast.LENGTH_LONG).show());
     }
 
     /**
@@ -122,7 +190,7 @@ public final class CastGate {
         return true;
     }
 
-    private static void openRemote(final Context context) {
+    static void openRemote(final Context context) {
         context.startActivity(CastControlActivity.createIntent(context));
     }
 

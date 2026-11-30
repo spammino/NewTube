@@ -935,4 +935,5 @@
     <string name="cast_timeline">Timeline</string>
     <string name="cast_volume">Chromecast volume</string>
     <string name="cast_stop_casting">Stop casting</string>
+    <string name="player_minimize">Minimize</string>
 </resources>

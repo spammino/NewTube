@@ -12,10 +12,12 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.widget.SeekBar;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 
+import org.schabi.newpipe.MainActivity;
 import org.schabi.newpipe.R;
 import org.schabi.newpipe.databinding.ActivityCastControlBinding;
 import org.schabi.newpipe.util.Localization;
@@ -64,18 +66,37 @@ public final class CastControlActivity extends AppCompatActivity
         binding = ActivityCastControlBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
 
+        binding.castMinimize.setOnClickListener(v -> leave());
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                leave();
+            }
+        });
         binding.castPrevious.setOnClickListener(v -> cast.previous());
         binding.castPlayPause.setOnClickListener(v -> cast.playPause());
         binding.castNext.setOnClickListener(v -> cast.next());
         binding.castStop.setOnClickListener(v -> {
             cast.stop();
-            finish();
+            leave();
         });
         binding.castLog.setOnClickListener(v ->
                 CastTestDialog.showTrace(this, cast.getTrace()));
         setUpGestures();
         setUpTimeline();
         setUpVolume();
+    }
+
+    // goes back to the page that is behind the remote control
+    private void leave() {
+        if (isFinishing()) {
+            return;
+        }
+        if (isTaskRoot()) {
+            // opened from the notification while the app was closed: nothing is behind
+            startActivity(new Intent(this, MainActivity.class));
+        }
+        finish();
     }
 
     @SuppressLint("ClickableViewAccessibility") // the buttons can do the same things
@@ -181,7 +202,7 @@ public final class CastControlActivity extends AppCompatActivity
         final boolean active = CastSession.isCasting();
         final CastSession.State state = cast.getState();
         if (!active && state != CastSession.State.ERROR) {
-            finish();
+            leave();
             return;
         }
 
@@ -232,7 +253,7 @@ public final class CastControlActivity extends AppCompatActivity
         view.setAlpha(enabled ? 1f : 0.35f);
     }
 
-    private static int describe(final CastSession.State state) {
+    static int describe(final CastSession.State state) {
         switch (state) {
             case PLAYING:
                 return R.string.cast_state_playing;
