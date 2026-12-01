@@ -4,15 +4,16 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.util.Log;
 import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
+import androidx.preference.PreferenceManager;
 
 import org.schabi.newpipe.R;
 import org.schabi.newpipe.extractor.Image;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
+import org.schabi.newpipe.local.history.HistoryRecordManager;
 import org.schabi.newpipe.player.playqueue.PlayQueue;
 import org.schabi.newpipe.player.playqueue.PlayQueueItem;
 import org.schabi.newpipe.player.playqueue.StaticPlayQueue;
@@ -65,9 +66,9 @@ public final class CastSession {
         }
     }
 
-    private static final String TAG = "CastSession";
     private static final long POLL_PERIOD_MS = 4000;
-    private static final int MAX_TRACE_LENGTH = 30_000;
+    // a video stopped this close to its end counts as watched to the end
+    private static final double END_MARGIN_SECONDS = 5;
     private static final double DEFAULT_VOLUME = 0.5;
 
     private static final CastSession INSTANCE = new CastSession();
@@ -75,7 +76,6 @@ public final class CastSession {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final List<Observer> observers = new CopyOnWriteArrayList<>();
     private final List<PlayQueueItem> queue = new ArrayList<>();
-    private final StringBuffer trace = new StringBuffer();
     private final Runnable poll = this::pollStatus;
 
     private Context appContext;
@@ -146,7 +146,6 @@ public final class CastSession {
         executor = Executors.newSingleThreadExecutor();
         deviceName = device.name;
         volume = -1;
-        trace.setLength(0);
 
         final CastClient.Listener listener = new CastClient.Listener() {
             @Override
@@ -156,18 +155,12 @@ public final class CastSession {
 
             @Override
             public void onClosed(final IOException reason) {
-                post(connection, () -> {
-                    log("(connection closed: " + reason + ")");
-                    end();
-                });
+                post(connection, () -> end());
             }
 
             @Override
             public void onReceiverClosed() {
-                post(connection, () -> {
-                    log("(the receiver was closed)");
-                    end();
-                });
+                post(connection, () -> end());
             }
 
             @Override
@@ -182,8 +175,8 @@ public final class CastSession {
         // the first task of the executor: the videos are loaded after it
         executor.execute(() -> {
             try {
-                final CastClient newClient = CastClient.connect(device.host, device.port,
-                        listener, this::log, false);
+                final CastClient newClient =
+                        CastClient.connect(device.host, device.port, listener);
                 if (connection != connectionNumber) {
                     newClient.close();
                     return;
@@ -210,6 +203,9 @@ public final class CastSession {
      * @param startIndex which of them to play
      */
     public void play(final List<PlayQueueItem> items, final int startIndex) {
+        if (active && !queue.isEmpty()) {
+            savePosition();
+        }
         play(items, startIndex, null, 0);
     }
 
@@ -283,8 +279,7 @@ public final class CastSession {
                 return;
             }
             try {
-                final CastMedia.Prepared prepared =
-                        CastMedia.prepare(appContext, video, this::log);
+                final CastMedia.Prepared prepared = CastMedia.prepare(appContext, video);
                 if (prepared == null) {
                     post(connection, () -> {
                         if (number == loadNumber) {
@@ -361,16 +356,17 @@ public final class CastSession {
                 break;
             case "IDLE":
                 if ("FINISHED".equals(status.idleReason)) {
+                    state = State.FINISHED;
+                    setPosition(duration);
                     if (hasNext()) {
                         next();
                         return;
                     }
-                    state = State.FINISHED;
-                    setPosition(duration);
                 } else if ("ERROR".equals(status.idleReason)) {
                     fail(status.toString());
                     return;
                 } else if ("CANCELLED".equals(status.idleReason)) {
+                    setPosition(getPosition());
                     state = State.FINISHED;
                 }
                 break;
@@ -410,8 +406,8 @@ public final class CastSession {
             }
             try {
                 command.run(current);
-            } catch (final IOException e) {
-                log("command failed: " + e);
+            } catch (final IOException ignored) {
+                // if the connection is lost, its listener ends the cast
             }
         });
     }
@@ -483,6 +479,7 @@ public final class CastSession {
     /** Plays the following video of the list, if there is one. */
     public void next() {
         if (active && hasNext()) {
+            savePosition();
             index++;
             load(null, 0);
         }
@@ -491,6 +488,7 @@ public final class CastSession {
     /** Plays the preceding video of the list, if there is one. */
     public void previous() {
         if (active && hasPrevious()) {
+            savePosition();
             index--;
             load(null, 0);
         }
@@ -541,12 +539,20 @@ public final class CastSession {
         if (!active) {
             return;
         }
-        active = false;
         if (!queue.isEmpty()) {
+            final double reached = savePosition();
             final PlayQueueItem current = queue.get(index);
+            final PlayQueue phoneQueue = new StaticPlayQueue(new ArrayList<>(queue), index);
+            // so that the phone starts from here, also if the watch history is disabled
+            if (duration > 0 && reached >= 1 && !isAtEnd(reached)) {
+                phoneQueue.setRecovery(index, (long) (reached * 1000));
+            } else {
+                phoneQueue.unsetRecovery(index);
+            }
             returnPage = new ReturnPage(current.getServiceId(), current.getUrl(), getTitle(),
-                    new StaticPlayQueue(new ArrayList<>(queue), index));
+                    phoneQueue);
         }
+        active = false;
         connectionNumber++;
         loadNumber++;
         loading = false;
@@ -576,11 +582,30 @@ public final class CastSession {
         notifyObservers();
     }
 
+    private boolean isAtEnd(final double seconds) {
+        return duration > 0 && seconds >= duration - END_MARGIN_SECONDS;
+    }
+
+    // writes in the history where the current video got to, as the player of the phone does
+    private double savePosition() {
+        final double reached = getPosition();
+        if (info != null && info.getDuration() > 0
+                && PreferenceManager.getDefaultSharedPreferences(appContext).getBoolean(
+                        appContext.getString(R.string.enable_watch_history_key), true)) {
+            final long millis = isAtEnd(reached)
+                    ? (info.getDuration() + 1) * 1000 : (long) (reached * 1000);
+            new HistoryRecordManager(appContext).saveStreamState(info, millis)
+                    .onErrorComplete()
+                    .subscribe();
+        }
+        return reached;
+    }
+
     private void fail(final String reason) {
-        log("ERROR: " + reason);
+        setPosition(getPosition());
         loading = false;
         state = State.ERROR;
-        Toast.makeText(appContext, appContext.getString(R.string.cast_test_failed, reason),
+        Toast.makeText(appContext, appContext.getString(R.string.cast_failed, reason),
                 Toast.LENGTH_LONG).show();
         notifyObservers();
     }
@@ -591,16 +616,6 @@ public final class CastSession {
                 runnable.run();
             }
         });
-    }
-
-    private void log(final String line) {
-        Log.d(TAG, line);
-        synchronized (trace) {
-            trace.append(line).append("\n\n");
-            if (trace.length() > MAX_TRACE_LENGTH) {
-                trace.delete(0, trace.length() - MAX_TRACE_LENGTH);
-            }
-        }
     }
 
     private void setPosition(final double seconds) {
@@ -631,10 +646,6 @@ public final class CastSession {
 
     public String getDeviceName() {
         return deviceName;
-    }
-
-    public String getTrace() {
-        return trace.toString();
     }
 
     public String getTitle() {

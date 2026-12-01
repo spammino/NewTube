@@ -16,6 +16,7 @@ import org.schabi.newpipe.ktx.ViewUtils;
 import org.schabi.newpipe.local.history.HistoryRecordManager;
 import org.schabi.newpipe.util.DependentPreferenceHelper;
 import org.schabi.newpipe.util.Localization;
+import org.schabi.newpipe.util.OriginalTitles;
 import org.schabi.newpipe.util.StreamTypeUtil;
 import org.schabi.newpipe.util.image.CoilHelper;
 import org.schabi.newpipe.views.AnimatedProgressBar;
@@ -52,7 +53,8 @@ public class StreamMiniInfoItemHolder extends InfoItemHolder {
         }
         final StreamInfoItem item = (StreamInfoItem) infoItem;
 
-        itemVideoTitleView.setText(item.getName());
+        OriginalTitles.show(itemVideoTitleView, item.getServiceId(), item.getUrl(),
+                item.getName());
         itemUploaderView.setText(item.getUploaderName());
 
         if (item.getDuration() > 0) {

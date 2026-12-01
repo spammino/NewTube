@@ -80,8 +80,6 @@ public final class CastControlActivity extends AppCompatActivity
             cast.stop();
             leave();
         });
-        binding.castLog.setOnClickListener(v ->
-                CastTestDialog.showTrace(this, cast.getTrace()));
         setUpGestures();
         setUpTimeline();
         setUpVolume();
@@ -232,8 +230,6 @@ public final class CastControlActivity extends AppCompatActivity
         if (!changingVolume && cast.isVolumeKnown()) {
             binding.castVolume.setProgress((int) Math.round(cast.getVolume() * VOLUME_STEPS));
         }
-        binding.castLog.setVisibility(
-                state == CastSession.State.ERROR ? View.VISIBLE : View.GONE);
         updateProgress();
     }
 

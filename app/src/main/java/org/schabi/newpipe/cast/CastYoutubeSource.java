@@ -27,7 +27,6 @@ final class CastYoutubeSource implements CastProxyServer.Source {
     private final Uri uri;
     private final long knownLength;
     private final String contentType;
-    private final CastClient.Logger logger;
     // the same settings that the player uses for the progressive streams of YouTube
     private final YoutubeHttpDataSource.Factory factory = new YoutubeHttpDataSource.Factory()
             .setRangeParameterEnabled(false)
@@ -39,14 +38,11 @@ final class CastYoutubeSource implements CastProxyServer.Source {
      * @param uri         the address of the stream, as given by the extractor
      * @param knownLength the size of the stream in bytes, or 0 or less if unknown
      * @param contentType the type of the video, e.g. "video/mp4"
-     * @param logger      receives a trace of what is asked to YouTube, may be null
      */
-    CastYoutubeSource(final Uri uri, final long knownLength, final String contentType,
-                      final CastClient.Logger logger) {
+    CastYoutubeSource(final Uri uri, final long knownLength, final String contentType) {
         this.uri = uri;
         this.knownLength = knownLength;
         this.contentType = contentType;
-        this.logger = logger;
     }
 
     @Override
@@ -83,16 +79,13 @@ final class CastYoutubeSource implements CastProxyServer.Source {
                 .setLength(length).build();
         final HttpDataSource source = factory.createDataSource();
         final DataSourceInputStream body = new DataSourceInputStream(source, spec);
-        log("youtube -> bytes " + start + "-" + (end < 0 ? "" : String.valueOf(end)));
         try {
             body.open();
         } catch (final HttpDataSource.InvalidResponseCodeException e) {
-            log("youtube <- HTTP " + e.responseCode);
             body.close();
             return new CastProxyServer.Answer(e.responseCode, "Error from YouTube", null, "0",
                     null, "bytes");
         } catch (final IOException e) {
-            log("youtube <- " + e);
             body.close();
             throw e;
         }
@@ -105,7 +98,6 @@ final class CastYoutubeSource implements CastProxyServer.Source {
             end = total - 1;
         }
         final boolean knownSize = total > 0 && end >= 0;
-        log("youtube <- OK" + (knownSize ? " (total " + total + " bytes)" : ""));
 
         final String contentLength = knownSize ? String.valueOf(end - start + 1) : null;
         final String contentRange = partial && knownSize
@@ -132,12 +124,6 @@ final class CastYoutubeSource implements CastProxyServer.Source {
             stream.close();
         } catch (final IOException ignored) {
             // nothing else to do
-        }
-    }
-
-    private void log(final String line) {
-        if (logger != null) {
-            logger.log(line);
         }
     }
 }

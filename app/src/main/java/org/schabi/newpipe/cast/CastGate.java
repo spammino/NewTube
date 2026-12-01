@@ -143,7 +143,7 @@ public final class CastGate {
                         openRemote(activity);
                     }
                 }, error -> Toast.makeText(activity.getApplicationContext(),
-                        activity.getString(R.string.cast_test_failed, error.toString()),
+                        activity.getString(R.string.cast_failed, error.toString()),
                         Toast.LENGTH_LONG).show());
     }
 

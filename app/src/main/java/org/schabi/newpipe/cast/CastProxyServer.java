@@ -7,11 +7,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
-import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Collections;
@@ -24,8 +22,8 @@ import java.util.regex.Pattern;
 
 /**
  * A tiny web server that runs on the phone for as long as it is casting. The Chromecast asks it
- * for the video, and it takes the video either from a real address, which it fetches and passes
- * on, or from memory. It can serve more than one file at once. It
+ * for the video, and it takes each file from its {@link Source}. It can serve more than one
+ * file at once. It
  * adds the headers that the Chromecast's receiver needs (CORS) and supports partial requests
  * (Range).
  * <p>
@@ -36,7 +34,6 @@ import java.util.regex.Pattern;
 final class CastProxyServer {
 
     private static final int HEADER_LIMIT = 16 * 1024;
-    private static final int CONNECT_TIMEOUT_MS = 10_000;
     private static final int READ_TIMEOUT_MS = 30_000;
     private static final int BUFFER_SIZE = 16 * 1024;
     private static final int SECRET_BYTES = 12;
@@ -101,52 +98,20 @@ final class CastProxyServer {
 
     private final Map<String, Source> files;
     private final String mainFile;
-    private final CastClient.Logger logger;
     private final ServerSocket serverSocket;
     private final String secret;
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
     private CastProxyServer(final Map<String, Source> files, final String mainFile,
-                            final CastClient.Logger logger,
                             final ServerSocket serverSocket, final String secret) {
         this.files = new HashMap<>(files);
         this.mainFile = mainFile;
-        this.logger = logger;
         this.serverSocket = serverSocket;
         this.secret = secret;
     }
 
-    /**
-     * Starts a server that passes on a video found at a real address.
-     *
-     * @param originUrl the real address of the video
-     * @param logger    receives a trace of the requests, may be null
-     * @return the running server
-     * @throws IOException if no port is available
-     */
-    static CastProxyServer start(final String originUrl, final CastClient.Logger logger)
-            throws IOException {
-        return start(new UrlSource(originUrl), logger);
-    }
-
-    /**
-     * Starts a server that serves a video that is already in memory.
-     *
-     * @param data        the content of the video
-     * @param contentType the type of the video, e.g. "video/mp4"
-     * @param logger      receives a trace of the requests, may be null
-     * @return the running server
-     * @throws IOException if no port is available
-     */
-    static CastProxyServer start(final byte[] data, final String contentType,
-                                 final CastClient.Logger logger) throws IOException {
-        return start(new BytesSource(data, contentType), logger);
-    }
-
-    static CastProxyServer start(final Source source, final CastClient.Logger logger)
-            throws IOException {
-        return start(Collections.singletonMap(SINGLE_FILE_NAME, source), SINGLE_FILE_NAME,
-                logger);
+    static CastProxyServer start(final Source source) throws IOException {
+        return start(Collections.singletonMap(SINGLE_FILE_NAME, source), SINGLE_FILE_NAME);
     }
 
     /**
@@ -155,12 +120,11 @@ final class CastProxyServer {
      *
      * @param files    the content of each file, by file name
      * @param mainFile the name of the file whose address {@link #getUrl} returns
-     * @param logger   receives a trace of the requests, may be null
      * @return the running server
      * @throws IOException if no port is available
      */
-    static CastProxyServer start(final Map<String, Source> files, final String mainFile,
-                                 final CastClient.Logger logger) throws IOException {
+    static CastProxyServer start(final Map<String, Source> files, final String mainFile)
+            throws IOException {
         final byte[] random = new byte[SECRET_BYTES];
         new SecureRandom().nextBytes(random);
         final StringBuilder secret = new StringBuilder();
@@ -168,7 +132,7 @@ final class CastProxyServer {
             secret.append(String.format(Locale.ROOT, "%02x", b));
         }
 
-        final CastProxyServer server = new CastProxyServer(files, mainFile, logger,
+        final CastProxyServer server = new CastProxyServer(files, mainFile,
                 new ServerSocket(0), secret.toString());
         final Thread acceptor = new Thread(server::acceptLoop, "cast-proxy");
         acceptor.setDaemon(true);
@@ -221,12 +185,6 @@ final class CastProxyServer {
         }
     }
 
-    private void log(final String line) {
-        if (logger != null) {
-            logger.log(line);
-        }
-    }
-
     private void acceptLoop() {
         while (!closed.get()) {
             try {
@@ -268,7 +226,6 @@ final class CastProxyServer {
             final String[] parts = requestLine.split(" ");
             final String method = parts.length > 0 ? parts[0] : "";
             final String path = parts.length > 1 ? parts[1] : "";
-            log("proxy <- " + requestLine + (range == null ? "" : " [Range: " + range + "]"));
 
             final Source source = findSource(path);
             if ("OPTIONS".equals(method)) {
@@ -281,16 +238,14 @@ final class CastProxyServer {
                 writeHead(out, new Answer(405, "Method Not Allowed", null, null, null, null));
             }
             out.flush();
-        } catch (final IOException e) {
-            log("proxy: " + e);
+        } catch (final IOException ignored) {
+            // the Chromecast closes the connections that it no longer needs
         }
     }
 
     private void relay(final OutputStream out, final Source source, final String method,
                        final String range) throws IOException {
         try (Answer answer = source.open(method, range)) {
-            log("proxy -> " + answer.status + " " + answer.message + " ("
-                    + answer.contentLength + " bytes)");
             writeHead(out, answer);
             if ("GET".equals(method) && answer.body != null) {
                 final byte[] buffer = new byte[BUFFER_SIZE];
@@ -329,43 +284,6 @@ final class CastProxyServer {
                 .append("\r\n");
         head.append("Connection: close\r\n\r\n");
         out.write(head.toString().getBytes(StandardCharsets.ISO_8859_1));
-    }
-
-    /** Fetches the content from a real address. */
-    private static final class UrlSource implements Source {
-        private final String url;
-
-        private UrlSource(final String url) {
-            this.url = url;
-        }
-
-        @Override
-        public Answer open(final String method, final String range) throws IOException {
-            final HttpURLConnection origin = (HttpURLConnection) new URL(url).openConnection();
-            try {
-                origin.setRequestMethod(method);
-                origin.setConnectTimeout(CONNECT_TIMEOUT_MS);
-                origin.setReadTimeout(READ_TIMEOUT_MS);
-                if (range != null) {
-                    origin.setRequestProperty("Range", range);
-                }
-                final int status = origin.getResponseCode();
-                InputStream body = null;
-                if ("GET".equals(method)) {
-                    body = status >= HttpURLConnection.HTTP_BAD_REQUEST
-                            ? origin.getErrorStream() : origin.getInputStream();
-                }
-                return new Answer(status, origin.getResponseMessage(),
-                        origin.getHeaderField("Content-Type"),
-                        origin.getHeaderField("Content-Length"),
-                        origin.getHeaderField("Content-Range"),
-                        origin.getHeaderField("Accept-Ranges"))
-                        .withBody(body, origin::disconnect);
-            } catch (final IOException e) {
-                origin.disconnect();
-                throw e;
-            }
-        }
     }
 
     /** Serves content that is already in memory. */

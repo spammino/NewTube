@@ -50,20 +50,13 @@ final class CastMedia {
      *
      * @param context used to read the audio preferences
      * @param info    the video
-     * @param logger  receives a trace of what happens
      * @return what to give to the Chromecast, or null if no stream of the video can be used
      * @throws IOException if the server cannot be started
      */
-    static Prepared prepare(final Context context, final StreamInfo info,
-                            final CastClient.Logger logger) throws IOException {
-        describeStreams(info, logger);
-
+    static Prepared prepare(final Context context, final StreamInfo info) throws IOException {
         final DashStreams dash = pickDashStreams(context, info);
         if (dash != null) {
-            logger.log("Chosen streams (DASH): video " + dash.video.getResolution() + ' '
-                    + dash.video.getCodec() + ", audio " + dash.audio.getCodec() + ' '
-                    + dash.audio.getAverageBitrate() + " kbps");
-            return new Prepared(startDashProxy(info.getDuration(), dash, logger),
+            return new Prepared(startDashProxy(info.getDuration(), dash),
                     CastDashManifest.CONTENT_TYPE);
         }
 
@@ -71,9 +64,8 @@ final class CastMedia {
         if (muxed == null) {
             return null;
         }
-        logger.log("Chosen stream: " + muxed.getResolution());
-        return new Prepared(CastProxyServer.start(youtubeSource(muxed.getContent(),
-                muxed.getItagItem(), MP4_TYPE, logger), logger), MP4_TYPE);
+        return new Prepared(CastProxyServer.start(
+                youtubeSource(muxed.getContent(), muxed.getItagItem(), MP4_TYPE)), MP4_TYPE);
     }
 
     /** A video-only and an audio-only stream, to be played together. */
@@ -133,8 +125,7 @@ final class CastMedia {
                 && stream.getInitEnd() > 0 && stream.getIndexEnd() > 0;
     }
 
-    private static CastProxyServer startDashProxy(final long duration, final DashStreams dash,
-                                                  final CastClient.Logger logger)
+    private static CastProxyServer startDashProxy(final long duration, final DashStreams dash)
             throws IOException {
         final VideoStream video = dash.video;
         final AudioStream audio = dash.audio;
@@ -153,18 +144,16 @@ final class CastMedia {
         final Map<String, CastProxyServer.Source> files = new HashMap<>();
         files.put(MANIFEST_NAME, new CastProxyServer.BytesSource(
                 manifest.getBytes(StandardCharsets.UTF_8), CastDashManifest.CONTENT_TYPE));
-        files.put(VIDEO_NAME, youtubeSource(video.getContent(), video.getItagItem(),
-                MP4_TYPE, logger));
-        files.put(AUDIO_NAME, youtubeSource(audio.getContent(), audioItag,
-                "audio/mp4", logger));
-        return CastProxyServer.start(files, MANIFEST_NAME, logger);
+        files.put(VIDEO_NAME,
+                youtubeSource(video.getContent(), video.getItagItem(), MP4_TYPE));
+        files.put(AUDIO_NAME, youtubeSource(audio.getContent(), audioItag, "audio/mp4"));
+        return CastProxyServer.start(files, MANIFEST_NAME);
     }
 
     private static CastProxyServer.Source youtubeSource(final String url, final ItagItem itag,
-                                                        final String contentType,
-                                                        final CastClient.Logger logger) {
+                                                        final String contentType) {
         return new CastYoutubeSource(Uri.parse(url),
-                itag == null ? 0 : itag.getContentLength(), contentType, logger);
+                itag == null ? 0 : itag.getContentLength(), contentType);
     }
 
     /**
@@ -197,11 +186,5 @@ final class CastMedia {
             digits.append(resolution.charAt(i));
         }
         return digits.length() == 0 ? 0 : Integer.parseInt(digits.toString());
-    }
-
-    private static void describeStreams(final StreamInfo info, final CastClient.Logger logger) {
-        logger.log("Streams with video and audio: " + info.getVideoStreams().size()
-                + ", video only: " + info.getVideoOnlyStreams().size()
-                + ", audio only: " + info.getAudioStreams().size());
     }
 }

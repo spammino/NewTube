@@ -525,7 +525,9 @@ public final class VideoDetailFragment
                 return;
             }
             final PlayQueue queue = queueToCast(info);
-            double startSeconds = 0;
+            // where the phone, or a previous cast, got to
+            double startSeconds =
+                    Math.max(0, queue.getItem().getRecoveryPosition()) / 1000.0;
             if (isPlayerAvailable() && !player.exoPlayerIsNull()
                     && player.getPlayQueue() != null && player.getPlayQueue().getItem() != null
                     && player.getPlayQueue().getItem().getUrl()

@@ -204,7 +204,7 @@ public final class CastService extends Service implements CastSession.Observer {
                 .setState(isPlaying() ? PlaybackStateCompat.STATE_PLAYING
                                 : PlaybackStateCompat.STATE_PAUSED,
                         (long) (cast.getPosition() * 1000), moving ? 1 : 0)
-                .addCustomAction(ACTION_STOP, getString(R.string.cast_test_stop),
+                .addCustomAction(ACTION_STOP, getString(R.string.cast_stop),
                         R.drawable.ic_close)
                 .build());
     }
@@ -227,7 +227,7 @@ public final class CastService extends Service implements CastSession.Observer {
                         ? action(R.drawable.ic_pause, R.string.pause, ACTION_PLAY_PAUSE)
                         : action(R.drawable.ic_play_arrow, R.string.play, ACTION_PLAY_PAUSE))
                 .addAction(action(R.drawable.ic_next, R.string.cast_next, ACTION_NEXT))
-                .addAction(action(R.drawable.ic_close, R.string.cast_test_stop, ACTION_STOP))
+                .addAction(action(R.drawable.ic_close, R.string.cast_stop, ACTION_STOP))
                 .setStyle(new androidx.media.app.NotificationCompat.MediaStyle()
                         .setMediaSession(mediaSession.getSessionToken())
                         .setShowActionsInCompactView(0, 1, 2))
