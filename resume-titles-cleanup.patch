@@ -1,0 +1,1148 @@
+diff --git a/app/src/main/java/org/schabi/newpipe/MainActivity.java b/app/src/main/java/org/schabi/newpipe/MainActivity.java
+index 8416f2292..491a6a52f 100644
+--- a/app/src/main/java/org/schabi/newpipe/MainActivity.java
++++ b/app/src/main/java/org/schabi/newpipe/MainActivity.java
+@@ -63,7 +63,6 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior;
+ import org.schabi.newpipe.cast.CastGate;
+ import org.schabi.newpipe.cast.CastMainScreen;
+ import org.schabi.newpipe.cast.CastSession;
+-import org.schabi.newpipe.cast.CastTestDialog;
+ import org.schabi.newpipe.databinding.ActivityMainBinding;
+ import org.schabi.newpipe.databinding.DrawerHeaderBinding;
+ import org.schabi.newpipe.databinding.DrawerLayoutBinding;
+@@ -133,8 +132,7 @@ public class MainActivity extends AppCompatActivity {
+     private static final int ITEM_ID_DOWNLOADS = -4;
+     private static final int ITEM_ID_HISTORY = -5;
+     private static final int ITEM_ID_SETTINGS = 0;
+-    private static final int ITEM_ID_CAST_TEST = 1;
+-    private static final int ITEM_ID_ABOUT = 2;
++    private static final int ITEM_ID_ABOUT = 1;
+ 
+     private static final int ORDER = 0;
+     public static final String KEY_IS_IN_BACKGROUND = "is_in_background";
+@@ -322,10 +320,6 @@ public class MainActivity extends AppCompatActivity {
+         drawerLayoutBinding.navigation.getMenu()
+                 .add(R.id.menu_options_about_group, ITEM_ID_SETTINGS, ORDER, R.string.settings)
+                 .setIcon(R.drawable.ic_settings);
+-        drawerLayoutBinding.navigation.getMenu()
+-                .add(R.id.menu_options_about_group, ITEM_ID_CAST_TEST, ORDER,
+-                        R.string.cast_test_title)
+-                .setIcon(R.drawable.ic_cast);
+         drawerLayoutBinding.navigation.getMenu()
+                 .add(R.id.menu_options_about_group, ITEM_ID_ABOUT, ORDER, R.string.tab_about)
+                 .setIcon(R.drawable.ic_info_outline);
+@@ -401,9 +395,6 @@ public class MainActivity extends AppCompatActivity {
+             case ITEM_ID_SETTINGS:
+                 NavigationHelper.openSettings(this);
+                 break;
+-            case ITEM_ID_CAST_TEST:
+-                CastTestDialog.show(this);
+-                break;
+             case ITEM_ID_ABOUT:
+                 NavigationHelper.openAbout(this);
+                 break;
+diff --git a/app/src/main/java/org/schabi/newpipe/cast/CastClient.java b/app/src/main/java/org/schabi/newpipe/cast/CastClient.java
+index 559a374c8..5239eab48 100644
+--- a/app/src/main/java/org/schabi/newpipe/cast/CastClient.java
++++ b/app/src/main/java/org/schabi/newpipe/cast/CastClient.java
+@@ -92,24 +92,12 @@ public final class CastClient implements Closeable {
+         }
+     }
+ 
+-    /** Receives a readable trace of the messages exchanged with the Chromecast. */
+-    public interface Logger {
+-        /**
+-         * Called for every message that is sent or received (except the heartbeat).
+-         *
+-         * @param line a one-line description of the message
+-         */
+-        void log(String line);
+-    }
+-
+     private final Listener listener;
+     private final AtomicInteger requestIds = new AtomicInteger(0);
+     private final Map<Integer, BlockingQueue<JSONObject>> pending = new ConcurrentHashMap<>();
+     private final Object applicationLock = new Object();
+ 
+     private volatile CastConnection connection;
+-    private volatile Logger logger;
+-    private volatile boolean richMessages;
+     private volatile boolean closed;
+     private volatile int mediaSessionId = -1;
+     // guarded by applicationLock
+@@ -130,26 +118,7 @@ public final class CastClient implements Closeable {
+      */
+     public static CastClient connect(final String host, final int port, final Listener listener)
+             throws IOException {
+-        return connect(host, port, listener, null, false);
+-    }
+-
+-    /**
+-     * Connects to a Chromecast, with a trace of the messages.
+-     *
+-     * @param host         the address of the Chromecast
+-     * @param port         the port of the Chromecast, usually 8009
+-     * @param listener     receives the playback updates
+-     * @param logger       receives a trace of the messages, may be null
+-     * @param richMessages whether to send the same extra fields that other Cast senders send
+-     *                     (a more detailed CONNECT, and empty metadata in LOAD)
+-     * @return the connected client
+-     */
+-    public static CastClient connect(final String host, final int port, final Listener listener,
+-                                     final Logger logger, final boolean richMessages)
+-            throws IOException {
+         final CastClient client = new CastClient(listener);
+-        client.logger = logger;
+-        client.richMessages = richMessages;
+         client.connection = CastConnection.open(host, port, new CastConnection.Listener() {
+             @Override
+             public void onMessage(final CastMessage message) {
+@@ -163,10 +132,8 @@ public final class CastClient implements Closeable {
+         });
+         try {
+             // opens the "virtual connection" with the Chromecast itself
+-            final JSONObject connect = client.connectMessage();
+-            client.log("-> connection to " + CastConnection.PLATFORM_ID + " " + connect);
+             client.connection.send(CastConnection.SENDER_ID, CastConnection.PLATFORM_ID,
+-                    CastConnection.NS_CONNECTION, connect);
++                    CastConnection.NS_CONNECTION, connectMessage());
+         } catch (final IOException e) {
+             client.close();
+             throw e;
+@@ -208,10 +175,8 @@ public final class CastClient implements Closeable {
+             }
+             transport = transportId;
+         }
+-        final JSONObject connect = connectMessage();
+-        log("-> connection to " + transport + " " + connect);
+         connection.send(CastConnection.SENDER_ID, transport, CastConnection.NS_CONNECTION,
+-                connect);
++                connectMessage());
+     }
+ 
+     /**
+@@ -259,12 +224,6 @@ public final class CastClient implements Closeable {
+         if (metadata != null) {
+             put(media, "metadata", metadata);
+         }
+-        if (richMessages) {
+-            if (metadata == null) {
+-                put(media, "metadata", new JSONObject());
+-            }
+-            put(payload, "customData", new JSONObject());
+-        }
+         final JSONObject response =
+                 request(transport, CastConnection.NS_MEDIA, payload, LOAD_TIMEOUT_MS);
+         return parseMediaStatus(response);
+@@ -384,7 +343,6 @@ public final class CastClient implements Closeable {
+         pending.put(id, answer);
+         try {
+             put(payload, "requestId", id);
+-            log("-> " + shortName(namespace) + " to " + destinationId + " " + payload);
+             connection.send(CastConnection.SENDER_ID, destinationId, namespace, payload);
+             final JSONObject response = answer.poll(timeoutMs, TimeUnit.MILLISECONDS);
+             if (response == null) {
+@@ -419,8 +377,6 @@ public final class CastClient implements Closeable {
+     }
+ 
+     private void handleMessage(final CastMessage message) {
+-        log("<- " + shortName(message.namespace) + " from " + message.sourceId + " "
+-                + message.payload);
+         final JSONObject json;
+         try {
+             json = new JSONObject(message.payload);
+@@ -520,27 +476,8 @@ public final class CastClient implements Closeable {
+                 status.optString("idleReason"));
+     }
+ 
+-    private JSONObject connectMessage() {
+-        final JSONObject message = json("type", "CONNECT");
+-        if (richMessages) {
+-            put(message, "origin", new JSONObject());
+-            put(message, "userAgent", "NewTube");
+-            put(message, "senderInfo", json("sdkType", 2, "version", "15.605.1.3",
+-                    "browserVersion", "44.0.2403.30", "platform", 4,
+-                    "systemVersion", "Android", "connectionType", 1));
+-        }
+-        return message;
+-    }
+-
+-    private void log(final String line) {
+-        final Logger current = logger;
+-        if (current != null) {
+-            current.log(line);
+-        }
+-    }
+-
+-    private static String shortName(final String namespace) {
+-        return namespace.substring(namespace.lastIndexOf('.') + 1);
++    private static JSONObject connectMessage() {
++        return json("type", "CONNECT");
+     }
+ 
+     private void handleClosed(final IOException reason) {
+diff --git a/app/src/main/java/org/schabi/newpipe/cast/CastControlActivity.java b/app/src/main/java/org/schabi/newpipe/cast/CastControlActivity.java
+index 2b0692786..a418387af 100644
+--- a/app/src/main/java/org/schabi/newpipe/cast/CastControlActivity.java
++++ b/app/src/main/java/org/schabi/newpipe/cast/CastControlActivity.java
+@@ -80,8 +80,6 @@ public final class CastControlActivity extends AppCompatActivity
+             cast.stop();
+             leave();
+         });
+-        binding.castLog.setOnClickListener(v ->
+-                CastTestDialog.showTrace(this, cast.getTrace()));
+         setUpGestures();
+         setUpTimeline();
+         setUpVolume();
+@@ -232,8 +230,6 @@ public final class CastControlActivity extends AppCompatActivity
+         if (!changingVolume && cast.isVolumeKnown()) {
+             binding.castVolume.setProgress((int) Math.round(cast.getVolume() * VOLUME_STEPS));
+         }
+-        binding.castLog.setVisibility(
+-                state == CastSession.State.ERROR ? View.VISIBLE : View.GONE);
+         updateProgress();
+     }
+ 
+diff --git a/app/src/main/java/org/schabi/newpipe/cast/CastGate.java b/app/src/main/java/org/schabi/newpipe/cast/CastGate.java
+index 4f0ad51ea..4db53ba86 100644
+--- a/app/src/main/java/org/schabi/newpipe/cast/CastGate.java
++++ b/app/src/main/java/org/schabi/newpipe/cast/CastGate.java
+@@ -143,7 +143,7 @@ public final class CastGate {
+                         openRemote(activity);
+                     }
+                 }, error -> Toast.makeText(activity.getApplicationContext(),
+-                        activity.getString(R.string.cast_test_failed, error.toString()),
++                        activity.getString(R.string.cast_failed, error.toString()),
+                         Toast.LENGTH_LONG).show());
+     }
+ 
+diff --git a/app/src/main/java/org/schabi/newpipe/cast/CastMedia.java b/app/src/main/java/org/schabi/newpipe/cast/CastMedia.java
+index 12cd2fe92..0e321cb92 100644
+--- a/app/src/main/java/org/schabi/newpipe/cast/CastMedia.java
++++ b/app/src/main/java/org/schabi/newpipe/cast/CastMedia.java
+@@ -50,20 +50,13 @@ final class CastMedia {
+      *
+      * @param context used to read the audio preferences
+      * @param info    the video
+-     * @param logger  receives a trace of what happens
+      * @return what to give to the Chromecast, or null if no stream of the video can be used
+      * @throws IOException if the server cannot be started
+      */
+-    static Prepared prepare(final Context context, final StreamInfo info,
+-                            final CastClient.Logger logger) throws IOException {
+-        describeStreams(info, logger);
+-
++    static Prepared prepare(final Context context, final StreamInfo info) throws IOException {
+         final DashStreams dash = pickDashStreams(context, info);
+         if (dash != null) {
+-            logger.log("Chosen streams (DASH): video " + dash.video.getResolution() + ' '
+-                    + dash.video.getCodec() + ", audio " + dash.audio.getCodec() + ' '
+-                    + dash.audio.getAverageBitrate() + " kbps");
+-            return new Prepared(startDashProxy(info.getDuration(), dash, logger),
++            return new Prepared(startDashProxy(info.getDuration(), dash),
+                     CastDashManifest.CONTENT_TYPE);
+         }
+ 
+@@ -71,9 +64,8 @@ final class CastMedia {
+         if (muxed == null) {
+             return null;
+         }
+-        logger.log("Chosen stream: " + muxed.getResolution());
+-        return new Prepared(CastProxyServer.start(youtubeSource(muxed.getContent(),
+-                muxed.getItagItem(), MP4_TYPE, logger), logger), MP4_TYPE);
++        return new Prepared(CastProxyServer.start(
++                youtubeSource(muxed.getContent(), muxed.getItagItem(), MP4_TYPE)), MP4_TYPE);
+     }
+ 
+     /** A video-only and an audio-only stream, to be played together. */
+@@ -133,8 +125,7 @@ final class CastMedia {
+                 && stream.getInitEnd() > 0 && stream.getIndexEnd() > 0;
+     }
+ 
+-    private static CastProxyServer startDashProxy(final long duration, final DashStreams dash,
+-                                                  final CastClient.Logger logger)
++    private static CastProxyServer startDashProxy(final long duration, final DashStreams dash)
+             throws IOException {
+         final VideoStream video = dash.video;
+         final AudioStream audio = dash.audio;
+@@ -153,18 +144,16 @@ final class CastMedia {
+         final Map<String, CastProxyServer.Source> files = new HashMap<>();
+         files.put(MANIFEST_NAME, new CastProxyServer.BytesSource(
+                 manifest.getBytes(StandardCharsets.UTF_8), CastDashManifest.CONTENT_TYPE));
+-        files.put(VIDEO_NAME, youtubeSource(video.getContent(), video.getItagItem(),
+-                MP4_TYPE, logger));
+-        files.put(AUDIO_NAME, youtubeSource(audio.getContent(), audioItag,
+-                "audio/mp4", logger));
+-        return CastProxyServer.start(files, MANIFEST_NAME, logger);
++        files.put(VIDEO_NAME,
++                youtubeSource(video.getContent(), video.getItagItem(), MP4_TYPE));
++        files.put(AUDIO_NAME, youtubeSource(audio.getContent(), audioItag, "audio/mp4"));
++        return CastProxyServer.start(files, MANIFEST_NAME);
+     }
+ 
+     private static CastProxyServer.Source youtubeSource(final String url, final ItagItem itag,
+-                                                        final String contentType,
+-                                                        final CastClient.Logger logger) {
++                                                        final String contentType) {
+         return new CastYoutubeSource(Uri.parse(url),
+-                itag == null ? 0 : itag.getContentLength(), contentType, logger);
++                itag == null ? 0 : itag.getContentLength(), contentType);
+     }
+ 
+     /**
+@@ -198,10 +187,4 @@ final class CastMedia {
+         }
+         return digits.length() == 0 ? 0 : Integer.parseInt(digits.toString());
+     }
+-
+-    private static void describeStreams(final StreamInfo info, final CastClient.Logger logger) {
+-        logger.log("Streams with video and audio: " + info.getVideoStreams().size()
+-                + ", video only: " + info.getVideoOnlyStreams().size()
+-                + ", audio only: " + info.getAudioStreams().size());
+-    }
+ }
+diff --git a/app/src/main/java/org/schabi/newpipe/cast/CastProxyServer.java b/app/src/main/java/org/schabi/newpipe/cast/CastProxyServer.java
+index 66394b018..df6d2df39 100644
+--- a/app/src/main/java/org/schabi/newpipe/cast/CastProxyServer.java
++++ b/app/src/main/java/org/schabi/newpipe/cast/CastProxyServer.java
+@@ -7,11 +7,9 @@ import java.io.IOException;
+ import java.io.InputStream;
+ import java.io.InputStreamReader;
+ import java.io.OutputStream;
+-import java.net.HttpURLConnection;
+ import java.net.InetAddress;
+ import java.net.ServerSocket;
+ import java.net.Socket;
+-import java.net.URL;
+ import java.nio.charset.StandardCharsets;
+ import java.security.SecureRandom;
+ import java.util.Collections;
+@@ -24,8 +22,8 @@ import java.util.regex.Pattern;
+ 
+ /**
+  * A tiny web server that runs on the phone for as long as it is casting. The Chromecast asks it
+- * for the video, and it takes the video either from a real address, which it fetches and passes
+- * on, or from memory. It can serve more than one file at once. It
++ * for the video, and it takes each file from its {@link Source}. It can serve more than one
++ * file at once. It
+  * adds the headers that the Chromecast's receiver needs (CORS) and supports partial requests
+  * (Range).
+  * <p>
+@@ -36,7 +34,6 @@ import java.util.regex.Pattern;
+ final class CastProxyServer {
+ 
+     private static final int HEADER_LIMIT = 16 * 1024;
+-    private static final int CONNECT_TIMEOUT_MS = 10_000;
+     private static final int READ_TIMEOUT_MS = 30_000;
+     private static final int BUFFER_SIZE = 16 * 1024;
+     private static final int SECRET_BYTES = 12;
+@@ -101,52 +98,20 @@ final class CastProxyServer {
+ 
+     private final Map<String, Source> files;
+     private final String mainFile;
+-    private final CastClient.Logger logger;
+     private final ServerSocket serverSocket;
+     private final String secret;
+     private final AtomicBoolean closed = new AtomicBoolean(false);
+ 
+     private CastProxyServer(final Map<String, Source> files, final String mainFile,
+-                            final CastClient.Logger logger,
+                             final ServerSocket serverSocket, final String secret) {
+         this.files = new HashMap<>(files);
+         this.mainFile = mainFile;
+-        this.logger = logger;
+         this.serverSocket = serverSocket;
+         this.secret = secret;
+     }
+ 
+-    /**
+-     * Starts a server that passes on a video found at a real address.
+-     *
+-     * @param originUrl the real address of the video
+-     * @param logger    receives a trace of the requests, may be null
+-     * @return the running server
+-     * @throws IOException if no port is available
+-     */
+-    static CastProxyServer start(final String originUrl, final CastClient.Logger logger)
+-            throws IOException {
+-        return start(new UrlSource(originUrl), logger);
+-    }
+-
+-    /**
+-     * Starts a server that serves a video that is already in memory.
+-     *
+-     * @param data        the content of the video
+-     * @param contentType the type of the video, e.g. "video/mp4"
+-     * @param logger      receives a trace of the requests, may be null
+-     * @return the running server
+-     * @throws IOException if no port is available
+-     */
+-    static CastProxyServer start(final byte[] data, final String contentType,
+-                                 final CastClient.Logger logger) throws IOException {
+-        return start(new BytesSource(data, contentType), logger);
+-    }
+-
+-    static CastProxyServer start(final Source source, final CastClient.Logger logger)
+-            throws IOException {
+-        return start(Collections.singletonMap(SINGLE_FILE_NAME, source), SINGLE_FILE_NAME,
+-                logger);
++    static CastProxyServer start(final Source source) throws IOException {
++        return start(Collections.singletonMap(SINGLE_FILE_NAME, source), SINGLE_FILE_NAME);
+     }
+ 
+     /**
+@@ -155,12 +120,11 @@ final class CastProxyServer {
+      *
+      * @param files    the content of each file, by file name
+      * @param mainFile the name of the file whose address {@link #getUrl} returns
+-     * @param logger   receives a trace of the requests, may be null
+      * @return the running server
+      * @throws IOException if no port is available
+      */
+-    static CastProxyServer start(final Map<String, Source> files, final String mainFile,
+-                                 final CastClient.Logger logger) throws IOException {
++    static CastProxyServer start(final Map<String, Source> files, final String mainFile)
++            throws IOException {
+         final byte[] random = new byte[SECRET_BYTES];
+         new SecureRandom().nextBytes(random);
+         final StringBuilder secret = new StringBuilder();
+@@ -168,7 +132,7 @@ final class CastProxyServer {
+             secret.append(String.format(Locale.ROOT, "%02x", b));
+         }
+ 
+-        final CastProxyServer server = new CastProxyServer(files, mainFile, logger,
++        final CastProxyServer server = new CastProxyServer(files, mainFile,
+                 new ServerSocket(0), secret.toString());
+         final Thread acceptor = new Thread(server::acceptLoop, "cast-proxy");
+         acceptor.setDaemon(true);
+@@ -221,12 +185,6 @@ final class CastProxyServer {
+         }
+     }
+ 
+-    private void log(final String line) {
+-        if (logger != null) {
+-            logger.log(line);
+-        }
+-    }
+-
+     private void acceptLoop() {
+         while (!closed.get()) {
+             try {
+@@ -268,7 +226,6 @@ final class CastProxyServer {
+             final String[] parts = requestLine.split(" ");
+             final String method = parts.length > 0 ? parts[0] : "";
+             final String path = parts.length > 1 ? parts[1] : "";
+-            log("proxy <- " + requestLine + (range == null ? "" : " [Range: " + range + "]"));
+ 
+             final Source source = findSource(path);
+             if ("OPTIONS".equals(method)) {
+@@ -281,16 +238,14 @@ final class CastProxyServer {
+                 writeHead(out, new Answer(405, "Method Not Allowed", null, null, null, null));
+             }
+             out.flush();
+-        } catch (final IOException e) {
+-            log("proxy: " + e);
++        } catch (final IOException ignored) {
++            // the Chromecast closes the connections that it no longer needs
+         }
+     }
+ 
+     private void relay(final OutputStream out, final Source source, final String method,
+                        final String range) throws IOException {
+         try (Answer answer = source.open(method, range)) {
+-            log("proxy -> " + answer.status + " " + answer.message + " ("
+-                    + answer.contentLength + " bytes)");
+             writeHead(out, answer);
+             if ("GET".equals(method) && answer.body != null) {
+                 final byte[] buffer = new byte[BUFFER_SIZE];
+@@ -331,43 +286,6 @@ final class CastProxyServer {
+         out.write(head.toString().getBytes(StandardCharsets.ISO_8859_1));
+     }
+ 
+-    /** Fetches the content from a real address. */
+-    private static final class UrlSource implements Source {
+-        private final String url;
+-
+-        private UrlSource(final String url) {
+-            this.url = url;
+-        }
+-
+-        @Override
+-        public Answer open(final String method, final String range) throws IOException {
+-            final HttpURLConnection origin = (HttpURLConnection) new URL(url).openConnection();
+-            try {
+-                origin.setRequestMethod(method);
+-                origin.setConnectTimeout(CONNECT_TIMEOUT_MS);
+-                origin.setReadTimeout(READ_TIMEOUT_MS);
+-                if (range != null) {
+-                    origin.setRequestProperty("Range", range);
+-                }
+-                final int status = origin.getResponseCode();
+-                InputStream body = null;
+-                if ("GET".equals(method)) {
+-                    body = status >= HttpURLConnection.HTTP_BAD_REQUEST
+-                            ? origin.getErrorStream() : origin.getInputStream();
+-                }
+-                return new Answer(status, origin.getResponseMessage(),
+-                        origin.getHeaderField("Content-Type"),
+-                        origin.getHeaderField("Content-Length"),
+-                        origin.getHeaderField("Content-Range"),
+-                        origin.getHeaderField("Accept-Ranges"))
+-                        .withBody(body, origin::disconnect);
+-            } catch (final IOException e) {
+-                origin.disconnect();
+-                throw e;
+-            }
+-        }
+-    }
+-
+     /** Serves content that is already in memory. */
+     static final class BytesSource implements Source {
+         private final byte[] data;
+diff --git a/app/src/main/java/org/schabi/newpipe/cast/CastService.java b/app/src/main/java/org/schabi/newpipe/cast/CastService.java
+index 7aa292e9e..a3671d163 100644
+--- a/app/src/main/java/org/schabi/newpipe/cast/CastService.java
++++ b/app/src/main/java/org/schabi/newpipe/cast/CastService.java
+@@ -204,7 +204,7 @@ public final class CastService extends Service implements CastSession.Observer {
+                 .setState(isPlaying() ? PlaybackStateCompat.STATE_PLAYING
+                                 : PlaybackStateCompat.STATE_PAUSED,
+                         (long) (cast.getPosition() * 1000), moving ? 1 : 0)
+-                .addCustomAction(ACTION_STOP, getString(R.string.cast_test_stop),
++                .addCustomAction(ACTION_STOP, getString(R.string.cast_stop),
+                         R.drawable.ic_close)
+                 .build());
+     }
+@@ -227,7 +227,7 @@ public final class CastService extends Service implements CastSession.Observer {
+                         ? action(R.drawable.ic_pause, R.string.pause, ACTION_PLAY_PAUSE)
+                         : action(R.drawable.ic_play_arrow, R.string.play, ACTION_PLAY_PAUSE))
+                 .addAction(action(R.drawable.ic_next, R.string.cast_next, ACTION_NEXT))
+-                .addAction(action(R.drawable.ic_close, R.string.cast_test_stop, ACTION_STOP))
++                .addAction(action(R.drawable.ic_close, R.string.cast_stop, ACTION_STOP))
+                 .setStyle(new androidx.media.app.NotificationCompat.MediaStyle()
+                         .setMediaSession(mediaSession.getSessionToken())
+                         .setShowActionsInCompactView(0, 1, 2))
+diff --git a/app/src/main/java/org/schabi/newpipe/cast/CastSession.java b/app/src/main/java/org/schabi/newpipe/cast/CastSession.java
+index 93b5bb3b0..3a283ad7f 100644
+--- a/app/src/main/java/org/schabi/newpipe/cast/CastSession.java
++++ b/app/src/main/java/org/schabi/newpipe/cast/CastSession.java
+@@ -4,15 +4,16 @@ import android.content.Context;
+ import android.os.Handler;
+ import android.os.Looper;
+ import android.os.SystemClock;
+-import android.util.Log;
+ import android.widget.Toast;
+ 
+ import androidx.annotation.Nullable;
+ import androidx.core.content.ContextCompat;
++import androidx.preference.PreferenceManager;
+ 
+ import org.schabi.newpipe.R;
+ import org.schabi.newpipe.extractor.Image;
+ import org.schabi.newpipe.extractor.stream.StreamInfo;
++import org.schabi.newpipe.local.history.HistoryRecordManager;
+ import org.schabi.newpipe.player.playqueue.PlayQueue;
+ import org.schabi.newpipe.player.playqueue.PlayQueueItem;
+ import org.schabi.newpipe.player.playqueue.StaticPlayQueue;
+@@ -65,9 +66,9 @@ public final class CastSession {
+         }
+     }
+ 
+-    private static final String TAG = "CastSession";
+     private static final long POLL_PERIOD_MS = 4000;
+-    private static final int MAX_TRACE_LENGTH = 30_000;
++    // a video stopped this close to its end counts as watched to the end
++    private static final double END_MARGIN_SECONDS = 5;
+     private static final double DEFAULT_VOLUME = 0.5;
+ 
+     private static final CastSession INSTANCE = new CastSession();
+@@ -75,7 +76,6 @@ public final class CastSession {
+     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+     private final List<Observer> observers = new CopyOnWriteArrayList<>();
+     private final List<PlayQueueItem> queue = new ArrayList<>();
+-    private final StringBuffer trace = new StringBuffer();
+     private final Runnable poll = this::pollStatus;
+ 
+     private Context appContext;
+@@ -146,7 +146,6 @@ public final class CastSession {
+         executor = Executors.newSingleThreadExecutor();
+         deviceName = device.name;
+         volume = -1;
+-        trace.setLength(0);
+ 
+         final CastClient.Listener listener = new CastClient.Listener() {
+             @Override
+@@ -156,18 +155,12 @@ public final class CastSession {
+ 
+             @Override
+             public void onClosed(final IOException reason) {
+-                post(connection, () -> {
+-                    log("(connection closed: " + reason + ")");
+-                    end();
+-                });
++                post(connection, () -> end());
+             }
+ 
+             @Override
+             public void onReceiverClosed() {
+-                post(connection, () -> {
+-                    log("(the receiver was closed)");
+-                    end();
+-                });
++                post(connection, () -> end());
+             }
+ 
+             @Override
+@@ -182,8 +175,8 @@ public final class CastSession {
+         // the first task of the executor: the videos are loaded after it
+         executor.execute(() -> {
+             try {
+-                final CastClient newClient = CastClient.connect(device.host, device.port,
+-                        listener, this::log, false);
++                final CastClient newClient =
++                        CastClient.connect(device.host, device.port, listener);
+                 if (connection != connectionNumber) {
+                     newClient.close();
+                     return;
+@@ -210,6 +203,9 @@ public final class CastSession {
+      * @param startIndex which of them to play
+      */
+     public void play(final List<PlayQueueItem> items, final int startIndex) {
++        if (active && !queue.isEmpty()) {
++            savePosition();
++        }
+         play(items, startIndex, null, 0);
+     }
+ 
+@@ -283,8 +279,7 @@ public final class CastSession {
+                 return;
+             }
+             try {
+-                final CastMedia.Prepared prepared =
+-                        CastMedia.prepare(appContext, video, this::log);
++                final CastMedia.Prepared prepared = CastMedia.prepare(appContext, video);
+                 if (prepared == null) {
+                     post(connection, () -> {
+                         if (number == loadNumber) {
+@@ -361,16 +356,17 @@ public final class CastSession {
+                 break;
+             case "IDLE":
+                 if ("FINISHED".equals(status.idleReason)) {
++                    state = State.FINISHED;
++                    setPosition(duration);
+                     if (hasNext()) {
+                         next();
+                         return;
+                     }
+-                    state = State.FINISHED;
+-                    setPosition(duration);
+                 } else if ("ERROR".equals(status.idleReason)) {
+                     fail(status.toString());
+                     return;
+                 } else if ("CANCELLED".equals(status.idleReason)) {
++                    setPosition(getPosition());
+                     state = State.FINISHED;
+                 }
+                 break;
+@@ -410,8 +406,8 @@ public final class CastSession {
+             }
+             try {
+                 command.run(current);
+-            } catch (final IOException e) {
+-                log("command failed: " + e);
++            } catch (final IOException ignored) {
++                // if the connection is lost, its listener ends the cast
+             }
+         });
+     }
+@@ -483,6 +479,7 @@ public final class CastSession {
+     /** Plays the following video of the list, if there is one. */
+     public void next() {
+         if (active && hasNext()) {
++            savePosition();
+             index++;
+             load(null, 0);
+         }
+@@ -491,6 +488,7 @@ public final class CastSession {
+     /** Plays the preceding video of the list, if there is one. */
+     public void previous() {
+         if (active && hasPrevious()) {
++            savePosition();
+             index--;
+             load(null, 0);
+         }
+@@ -541,12 +539,20 @@ public final class CastSession {
+         if (!active) {
+             return;
+         }
+-        active = false;
+         if (!queue.isEmpty()) {
++            final double reached = savePosition();
+             final PlayQueueItem current = queue.get(index);
++            final PlayQueue phoneQueue = new StaticPlayQueue(new ArrayList<>(queue), index);
++            // so that the phone starts from here, also if the watch history is disabled
++            if (duration > 0 && reached >= 1 && !isAtEnd(reached)) {
++                phoneQueue.setRecovery(index, (long) (reached * 1000));
++            } else {
++                phoneQueue.unsetRecovery(index);
++            }
+             returnPage = new ReturnPage(current.getServiceId(), current.getUrl(), getTitle(),
+-                    new StaticPlayQueue(new ArrayList<>(queue), index));
++                    phoneQueue);
+         }
++        active = false;
+         connectionNumber++;
+         loadNumber++;
+         loading = false;
+@@ -576,11 +582,30 @@ public final class CastSession {
+         notifyObservers();
+     }
+ 
++    private boolean isAtEnd(final double seconds) {
++        return duration > 0 && seconds >= duration - END_MARGIN_SECONDS;
++    }
++
++    // writes in the history where the current video got to, as the player of the phone does
++    private double savePosition() {
++        final double reached = getPosition();
++        if (info != null && info.getDuration() > 0
++                && PreferenceManager.getDefaultSharedPreferences(appContext).getBoolean(
++                        appContext.getString(R.string.enable_watch_history_key), true)) {
++            final long millis = isAtEnd(reached)
++                    ? (info.getDuration() + 1) * 1000 : (long) (reached * 1000);
++            new HistoryRecordManager(appContext).saveStreamState(info, millis)
++                    .onErrorComplete()
++                    .subscribe();
++        }
++        return reached;
++    }
++
+     private void fail(final String reason) {
+-        log("ERROR: " + reason);
++        setPosition(getPosition());
+         loading = false;
+         state = State.ERROR;
+-        Toast.makeText(appContext, appContext.getString(R.string.cast_test_failed, reason),
++        Toast.makeText(appContext, appContext.getString(R.string.cast_failed, reason),
+                 Toast.LENGTH_LONG).show();
+         notifyObservers();
+     }
+@@ -593,16 +618,6 @@ public final class CastSession {
+         });
+     }
+ 
+-    private void log(final String line) {
+-        Log.d(TAG, line);
+-        synchronized (trace) {
+-            trace.append(line).append("\n\n");
+-            if (trace.length() > MAX_TRACE_LENGTH) {
+-                trace.delete(0, trace.length() - MAX_TRACE_LENGTH);
+-            }
+-        }
+-    }
+-
+     private void setPosition(final double seconds) {
+         position = seconds;
+         positionTime = SystemClock.elapsedRealtime();
+@@ -633,10 +648,6 @@ public final class CastSession {
+         return deviceName;
+     }
+ 
+-    public String getTrace() {
+-        return trace.toString();
+-    }
+-
+     public String getTitle() {
+         if (info != null) {
+             return info.getName();
+diff --git a/app/src/main/java/org/schabi/newpipe/cast/CastYoutubeSource.java b/app/src/main/java/org/schabi/newpipe/cast/CastYoutubeSource.java
+index 9feaec16d..6a3ba6ae7 100644
+--- a/app/src/main/java/org/schabi/newpipe/cast/CastYoutubeSource.java
++++ b/app/src/main/java/org/schabi/newpipe/cast/CastYoutubeSource.java
+@@ -27,7 +27,6 @@ final class CastYoutubeSource implements CastProxyServer.Source {
+     private final Uri uri;
+     private final long knownLength;
+     private final String contentType;
+-    private final CastClient.Logger logger;
+     // the same settings that the player uses for the progressive streams of YouTube
+     private final YoutubeHttpDataSource.Factory factory = new YoutubeHttpDataSource.Factory()
+             .setRangeParameterEnabled(false)
+@@ -39,14 +38,11 @@ final class CastYoutubeSource implements CastProxyServer.Source {
+      * @param uri         the address of the stream, as given by the extractor
+      * @param knownLength the size of the stream in bytes, or 0 or less if unknown
+      * @param contentType the type of the video, e.g. "video/mp4"
+-     * @param logger      receives a trace of what is asked to YouTube, may be null
+      */
+-    CastYoutubeSource(final Uri uri, final long knownLength, final String contentType,
+-                      final CastClient.Logger logger) {
++    CastYoutubeSource(final Uri uri, final long knownLength, final String contentType) {
+         this.uri = uri;
+         this.knownLength = knownLength;
+         this.contentType = contentType;
+-        this.logger = logger;
+     }
+ 
+     @Override
+@@ -83,16 +79,13 @@ final class CastYoutubeSource implements CastProxyServer.Source {
+                 .setLength(length).build();
+         final HttpDataSource source = factory.createDataSource();
+         final DataSourceInputStream body = new DataSourceInputStream(source, spec);
+-        log("youtube -> bytes " + start + "-" + (end < 0 ? "" : String.valueOf(end)));
+         try {
+             body.open();
+         } catch (final HttpDataSource.InvalidResponseCodeException e) {
+-            log("youtube <- HTTP " + e.responseCode);
+             body.close();
+             return new CastProxyServer.Answer(e.responseCode, "Error from YouTube", null, "0",
+                     null, "bytes");
+         } catch (final IOException e) {
+-            log("youtube <- " + e);
+             body.close();
+             throw e;
+         }
+@@ -105,7 +98,6 @@ final class CastYoutubeSource implements CastProxyServer.Source {
+             end = total - 1;
+         }
+         final boolean knownSize = total > 0 && end >= 0;
+-        log("youtube <- OK" + (knownSize ? " (total " + total + " bytes)" : ""));
+ 
+         final String contentLength = knownSize ? String.valueOf(end - start + 1) : null;
+         final String contentRange = partial && knownSize
+@@ -134,10 +126,4 @@ final class CastYoutubeSource implements CastProxyServer.Source {
+             // nothing else to do
+         }
+     }
+-
+-    private void log(final String line) {
+-        if (logger != null) {
+-            logger.log(line);
+-        }
+-    }
+ }
+diff --git a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
+index 4b57585ce..7b5a78645 100644
+--- a/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
++++ b/app/src/main/java/org/schabi/newpipe/fragments/detail/VideoDetailFragment.java
+@@ -525,7 +525,9 @@ public final class VideoDetailFragment
+                 return;
+             }
+             final PlayQueue queue = queueToCast(info);
+-            double startSeconds = 0;
++            // where the phone, or a previous cast, got to
++            double startSeconds =
++                    Math.max(0, queue.getItem().getRecoveryPosition()) / 1000.0;
+             if (isPlayerAvailable() && !player.exoPlayerIsNull()
+                     && player.getPlayQueue() != null && player.getPlayQueue().getItem() != null
+                     && player.getPlayQueue().getItem().getUrl()
+diff --git a/app/src/main/java/org/schabi/newpipe/info_list/holder/StreamMiniInfoItemHolder.java b/app/src/main/java/org/schabi/newpipe/info_list/holder/StreamMiniInfoItemHolder.java
+index 73f66b5c9..672abd5b3 100644
+--- a/app/src/main/java/org/schabi/newpipe/info_list/holder/StreamMiniInfoItemHolder.java
++++ b/app/src/main/java/org/schabi/newpipe/info_list/holder/StreamMiniInfoItemHolder.java
+@@ -16,6 +16,7 @@ import org.schabi.newpipe.ktx.ViewUtils;
+ import org.schabi.newpipe.local.history.HistoryRecordManager;
+ import org.schabi.newpipe.util.DependentPreferenceHelper;
+ import org.schabi.newpipe.util.Localization;
++import org.schabi.newpipe.util.OriginalTitles;
+ import org.schabi.newpipe.util.StreamTypeUtil;
+ import org.schabi.newpipe.util.image.CoilHelper;
+ import org.schabi.newpipe.views.AnimatedProgressBar;
+@@ -52,7 +53,8 @@ public class StreamMiniInfoItemHolder extends InfoItemHolder {
+         }
+         final StreamInfoItem item = (StreamInfoItem) infoItem;
+ 
+-        itemVideoTitleView.setText(item.getName());
++        OriginalTitles.show(itemVideoTitleView, item.getServiceId(), item.getUrl(),
++                item.getName());
+         itemUploaderView.setText(item.getUploaderName());
+ 
+         if (item.getDuration() > 0) {
+diff --git a/app/src/main/java/org/schabi/newpipe/local/feed/item/StreamItem.kt b/app/src/main/java/org/schabi/newpipe/local/feed/item/StreamItem.kt
+index 258a67a4c..525f5d44c 100644
+--- a/app/src/main/java/org/schabi/newpipe/local/feed/item/StreamItem.kt
++++ b/app/src/main/java/org/schabi/newpipe/local/feed/item/StreamItem.kt
+@@ -20,6 +20,7 @@ import org.schabi.newpipe.extractor.stream.StreamType.POST_LIVE_AUDIO_STREAM
+ import org.schabi.newpipe.extractor.stream.StreamType.POST_LIVE_STREAM
+ import org.schabi.newpipe.extractor.stream.StreamType.VIDEO_STREAM
+ import org.schabi.newpipe.util.Localization
++import org.schabi.newpipe.util.OriginalTitles
+ import org.schabi.newpipe.util.StreamTypeUtil
+ import org.schabi.newpipe.util.image.CoilHelper
+ 
+@@ -66,7 +67,12 @@ data class StreamItem(
+     }
+ 
+     override fun bind(viewBinding: ListStreamItemBinding, position: Int) {
+-        viewBinding.itemVideoTitleView.text = stream.title
++        OriginalTitles.show(
++            viewBinding.itemVideoTitleView,
++            stream.serviceId,
++            stream.url,
++            stream.title
++        )
+         viewBinding.itemUploaderView.text = stream.uploader
+ 
+         if (stream.duration > 0) {
+diff --git a/app/src/main/java/org/schabi/newpipe/local/holder/LocalPlaylistStreamItemHolder.java b/app/src/main/java/org/schabi/newpipe/local/holder/LocalPlaylistStreamItemHolder.java
+index 7dc71bfb4..2aff53fe5 100644
+--- a/app/src/main/java/org/schabi/newpipe/local/holder/LocalPlaylistStreamItemHolder.java
++++ b/app/src/main/java/org/schabi/newpipe/local/holder/LocalPlaylistStreamItemHolder.java
+@@ -16,6 +16,7 @@ import org.schabi.newpipe.local.LocalItemBuilder;
+ import org.schabi.newpipe.local.history.HistoryRecordManager;
+ import org.schabi.newpipe.util.DependentPreferenceHelper;
+ import org.schabi.newpipe.util.Localization;
++import org.schabi.newpipe.util.OriginalTitles;
+ import org.schabi.newpipe.util.ServiceHelper;
+ import org.schabi.newpipe.util.image.CoilHelper;
+ import org.schabi.newpipe.views.AnimatedProgressBar;
+@@ -57,7 +58,8 @@ public class LocalPlaylistStreamItemHolder extends LocalItemHolder {
+         }
+         final PlaylistStreamEntry item = (PlaylistStreamEntry) localItem;
+ 
+-        itemVideoTitleView.setText(item.getStreamEntity().getTitle());
++        OriginalTitles.show(itemVideoTitleView, item.getStreamEntity().getServiceId(),
++                item.getStreamEntity().getUrl(), item.getStreamEntity().getTitle());
+         itemAdditionalDetailsView.setText(Localization
+                 .concatenateStrings(item.getStreamEntity().getUploader(),
+                         ServiceHelper.getNameOfServiceById(item.getStreamEntity().getServiceId())));
+diff --git a/app/src/main/java/org/schabi/newpipe/local/holder/LocalStatisticStreamItemHolder.java b/app/src/main/java/org/schabi/newpipe/local/holder/LocalStatisticStreamItemHolder.java
+index f26a76ad9..4454501fd 100644
+--- a/app/src/main/java/org/schabi/newpipe/local/holder/LocalStatisticStreamItemHolder.java
++++ b/app/src/main/java/org/schabi/newpipe/local/holder/LocalStatisticStreamItemHolder.java
+@@ -16,6 +16,7 @@ import org.schabi.newpipe.local.LocalItemBuilder;
+ import org.schabi.newpipe.local.history.HistoryRecordManager;
+ import org.schabi.newpipe.util.DependentPreferenceHelper;
+ import org.schabi.newpipe.util.Localization;
++import org.schabi.newpipe.util.OriginalTitles;
+ import org.schabi.newpipe.util.ServiceHelper;
+ import org.schabi.newpipe.util.image.CoilHelper;
+ import org.schabi.newpipe.views.AnimatedProgressBar;
+@@ -88,7 +89,8 @@ public class LocalStatisticStreamItemHolder extends LocalItemHolder {
+         }
+         final StreamStatisticsEntry item = (StreamStatisticsEntry) localItem;
+ 
+-        itemVideoTitleView.setText(item.getStreamEntity().getTitle());
++        OriginalTitles.show(itemVideoTitleView, item.getStreamEntity().getServiceId(),
++                item.getStreamEntity().getUrl(), item.getStreamEntity().getTitle());
+         itemUploaderView.setText(item.getStreamEntity().getUploader());
+ 
+         if (item.getStreamEntity().getDuration() > 0) {
+diff --git a/app/src/main/java/org/schabi/newpipe/player/playqueue/PlayQueueItemBuilder.java b/app/src/main/java/org/schabi/newpipe/player/playqueue/PlayQueueItemBuilder.java
+index 8994aef79..15fdd97c1 100644
+--- a/app/src/main/java/org/schabi/newpipe/player/playqueue/PlayQueueItemBuilder.java
++++ b/app/src/main/java/org/schabi/newpipe/player/playqueue/PlayQueueItemBuilder.java
+@@ -6,6 +6,7 @@ import android.view.MotionEvent;
+ import android.view.View;
+ 
+ import org.schabi.newpipe.util.Localization;
++import org.schabi.newpipe.util.OriginalTitles;
+ import org.schabi.newpipe.util.ServiceHelper;
+ import org.schabi.newpipe.util.image.CoilHelper;
+ 
+@@ -22,7 +23,8 @@ public class PlayQueueItemBuilder {
+ 
+     public void buildStreamInfoItem(final PlayQueueItemHolder holder, final PlayQueueItem item) {
+         if (!TextUtils.isEmpty(item.getTitle())) {
+-            holder.itemVideoTitleView.setText(item.getTitle());
++            OriginalTitles.show(holder.itemVideoTitleView, item.getServiceId(), item.getUrl(),
++                    item.getTitle());
+         }
+         holder.itemAdditionalDetailsView.setText(Localization.concatenateStrings(item.getUploader(),
+                 ServiceHelper.getNameOfServiceById(item.getServiceId())));
+diff --git a/app/src/main/java/org/schabi/newpipe/util/OriginalTitles.java b/app/src/main/java/org/schabi/newpipe/util/OriginalTitles.java
+new file mode 100644
+index 000000000..f59dc6769
+--- /dev/null
++++ b/app/src/main/java/org/schabi/newpipe/util/OriginalTitles.java
+@@ -0,0 +1,128 @@
++package org.schabi.newpipe.util;
++
++import android.os.Handler;
++import android.os.Looper;
++import android.os.SystemClock;
++import android.util.LruCache;
++import android.widget.TextView;
++
++import androidx.annotation.Nullable;
++
++import org.json.JSONException;
++import org.json.JSONObject;
++import org.schabi.newpipe.DownloaderImpl;
++import org.schabi.newpipe.extractor.ServiceList;
++import org.schabi.newpipe.extractor.downloader.Response;
++import org.schabi.newpipe.extractor.exceptions.ReCaptchaException;
++
++import java.io.IOException;
++import java.net.URLEncoder;
++import java.util.HashSet;
++import java.util.Iterator;
++import java.util.Map;
++import java.util.Set;
++import java.util.WeakHashMap;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
++
++/**
++ * Shows the titles of YouTube videos in the language they were written in. The lists are asked to
++ * YouTube in English, the only language the extractor understands, so YouTube translates many
++ * titles. The original one of each video that is shown is asked separately, to the "oEmbed"
++ * service of YouTube. Until it arrives, or if it cannot be known, the translated one is shown.
++ * <p>
++ * To be used on the main thread.
++ * </p>
++ */
++public final class OriginalTitles {
++
++    private static final String OEMBED = "https://www.youtube.com/oembed?format=json&url=";
++    private static final int CACHE_SIZE = 3000;
++    private static final int THREADS = 4;
++    // how long to wait before asking again, after YouTube said that there are too many requests
++    private static final long PAUSE_MS = 10 * 60 * 1000;
++
++    // the address of each video and its title; the title is empty if it cannot be known
++    private static final LruCache<String, String> CACHE = new LruCache<>(CACHE_SIZE);
++    private static final Set<String> PENDING = new HashSet<>();
++    // the views that are waiting for a title, and the video each of them is showing
++    private static final Map<TextView, String> WAITING = new WeakHashMap<>();
++    private static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(THREADS);
++    private static final Handler MAIN = new Handler(Looper.getMainLooper());
++
++    private static volatile long pausedUntil = 0;
++
++    private OriginalTitles() {
++    }
++
++    /**
++     * Writes the title of a video in a view, replacing it with the original one when known.
++     *
++     * @param view      where to write the title
++     * @param serviceId the service of the video
++     * @param url       the address of the video
++     * @param title     the title that is already known, possibly translated
++     */
++    public static void show(final TextView view, final int serviceId,
++                            @Nullable final String url, @Nullable final String title) {
++        WAITING.remove(view);
++        if (url == null || serviceId != ServiceList.YouTube.getServiceId()) {
++            view.setText(title);
++            return;
++        }
++        final String original = CACHE.get(url);
++        if (original != null) {
++            view.setText(original.isEmpty() ? title : original);
++            return;
++        }
++        view.setText(title);
++        WAITING.put(view, url);
++        if (PENDING.add(url)) {
++            EXECUTOR.execute(() -> {
++                final String found = fetch(url);
++                MAIN.post(() -> deliver(url, found));
++            });
++        }
++    }
++
++    private static void deliver(final String url, @Nullable final String found) {
++        PENDING.remove(url);
++        if (found != null) {
++            CACHE.put(url, found);
++        }
++        final Iterator<Map.Entry<TextView, String>> iterator = WAITING.entrySet().iterator();
++        while (iterator.hasNext()) {
++            final Map.Entry<TextView, String> entry = iterator.next();
++            if (url.equals(entry.getValue())) {
++                final TextView view = entry.getKey();
++                if (view != null && found != null && !found.isEmpty()) {
++                    view.setText(found);
++                }
++                iterator.remove();
++            }
++        }
++    }
++
++    // returns null if it is worth trying again later
++    @Nullable
++    private static String fetch(final String url) {
++        if (SystemClock.elapsedRealtime() < pausedUntil) {
++            return null;
++        }
++        try {
++            final Response response = DownloaderImpl.getInstance()
++                    .get(OEMBED + URLEncoder.encode(url, "UTF-8"));
++            final int code = response.responseCode();
++            if (code == 200) {
++                return new JSONObject(response.responseBody()).optString("title", "");
++            }
++            // e.g. the videos that cannot be embedded in other sites are refused
++            return code == 400 || code == 401 || code == 403 || code == 404 ? "" : null;
++        } catch (final ReCaptchaException e) {
++            pausedUntil = SystemClock.elapsedRealtime() + PAUSE_MS;
++            return null;
++        } catch (final IOException | JSONException e) {
++            return null;
++        }
++    }
++}
+diff --git a/app/src/main/res/layout/activity_cast_control.xml b/app/src/main/res/layout/activity_cast_control.xml
+index 6834bc6b8..d94afad27 100644
+--- a/app/src/main/res/layout/activity_cast_control.xml
++++ b/app/src/main/res/layout/activity_cast_control.xml
+@@ -177,12 +177,5 @@
+             android:layout_height="wrap_content"
+             android:layout_marginTop="16dp"
+             android:text="@string/cast_stop_casting" />
+-
+-        <Button
+-            android:id="@+id/cast_log"
+-            android:layout_width="match_parent"
+-            android:layout_height="wrap_content"
+-            android:text="@string/cast_test_log_title"
+-            android:visibility="gone" />
+     </LinearLayout>
+ </ScrollView>
+diff --git a/app/src/main/res/values-it/strings.xml b/app/src/main/res/values-it/strings.xml
+index a7cb135a6..b9732c992 100644
+--- a/app/src/main/res/values-it/strings.xml
++++ b/app/src/main/res/values-it/strings.xml
+@@ -173,17 +173,11 @@
+     <string name="show_hold_to_append_summary">Nei dettagli dei video, mostra un suggerimento alla pressione dei pulsanti per la riproduzione popup o in sottofondo</string>
+     <string name="play_all">Riproduci tutto</string>
+     <string name="continue_playlist">Continua</string>
+-    <string name="cast_test_title">Test Cast</string>
+     <string name="cast_button">Trasmetti</string>
+     <string name="cast_stream_title">Trasmetti su…</string>
+     <string name="cast_stream_no_stream">Nessun flusso compatibile da trasmettere</string>
+-    <string name="cast_test_stop">Ferma</string>
+-    <string name="cast_test_started">Riproduzione su %1$s</string>
+-    <string name="cast_test_failed">Errore Cast: %1$s</string>
+-    <string name="cast_test_status">Chromecast: %1$s</string>
+-    <string name="cast_test_log_title">Log Cast</string>
+-    <string name="cast_test_copy">Copia</string>
+-    <string name="cast_test_copied">Copiato</string>
++    <string name="cast_stop">Ferma</string>
++    <string name="cast_failed">Errore Cast: %1$s</string>
+     <string name="player_stream_failure">Impossibile riprodurre questo flusso</string>
+     <string name="player_unrecoverable_failure">Si è verificato un errore irreversibile del lettore multimediale</string>
+     <string name="player_recoverable_failure">Ripristino dell\'errore del lettore multimediale</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 2c649ece3..d974c49da 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -191,17 +191,11 @@
+     <string name="file_deleted">File deleted</string>
+     <string name="play_all">Play All</string>
+     <string name="continue_playlist">Continue</string>
+-    <string name="cast_test_title">Cast test</string>
+     <string name="cast_button">Cast</string>
+     <string name="cast_stream_title">Cast to…</string>
+     <string name="cast_stream_no_stream">No compatible stream found to cast</string>
+-    <string name="cast_test_stop">Stop</string>
+-    <string name="cast_test_started">Playing on %1$s</string>
+-    <string name="cast_test_failed">Cast error: %1$s</string>
+-    <string name="cast_test_status">Chromecast: %1$s</string>
+-    <string name="cast_test_log_title">Cast log</string>
+-    <string name="cast_test_copy">Copy</string>
+-    <string name="cast_test_copied">Copied</string>
++    <string name="cast_stop">Stop</string>
++    <string name="cast_failed">Cast error: %1$s</string>
+     <string name="always">Always</string>
+     <string name="just_once">Just Once</string>
+     <string name="file">File</string>
