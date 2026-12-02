@@ -159,18 +159,6 @@
                 app:tint="?android:attr/textColorPrimary" />
         </LinearLayout>
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:paddingHorizontal="12dp"
-            android:text="@string/cast_volume" />
-
-        <SeekBar
-            android:id="@+id/cast_volume"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:contentDescription="@string/cast_volume" />
-
         <Button
             android:id="@+id/cast_stop"
             android:layout_width="match_parent"

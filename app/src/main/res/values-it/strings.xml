@@ -867,7 +867,6 @@
     <string name="cast_state_error">Errore</string>
     <string name="cast_gesture_hint">Doppio tocco a sinistra o a destra per saltare 10 secondi</string>
     <string name="cast_timeline">Avanzamento</string>
-    <string name="cast_volume">Volume del Chromecast</string>
     <string name="cast_stop_casting">Interrompi trasmissione</string>
     <string name="player_minimize">Riduci a icona</string>
 </resources>

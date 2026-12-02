@@ -28,7 +28,7 @@ import org.schabi.newpipe.util.image.ImageStrategy;
 
 /**
  * The remote control of the cast: previous and next video, ten seconds back and forth with a
- * double tap on the picture, the timeline and the volume.
+ * double tap on the picture and the timeline.
  */
 public final class CastControlActivity extends AppCompatActivity
         implements CastSession.Observer {
@@ -36,7 +36,6 @@ public final class CastControlActivity extends AppCompatActivity
     private static final long REFRESH_PERIOD_MS = 500;
     private static final long HINT_DURATION_MS = 800;
     private static final int SKIP_SECONDS = 10;
-    private static final int VOLUME_STEPS = 100;
 
     private final CastSession cast = CastSession.get();
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -50,7 +49,6 @@ public final class CastControlActivity extends AppCompatActivity
 
     private ActivityCastControlBinding binding;
     private boolean seeking = false;
-    private boolean changingVolume = false;
     private final Runnable hideHint = () -> binding.castSkipHint.setVisibility(View.GONE);
     private String shownThumbnail;
 
@@ -82,7 +80,6 @@ public final class CastControlActivity extends AppCompatActivity
         });
         setUpGestures();
         setUpTimeline();
-        setUpVolume();
     }
 
     // goes back to the page that is behind the remote control
@@ -148,28 +145,6 @@ public final class CastControlActivity extends AppCompatActivity
         });
     }
 
-    private void setUpVolume() {
-        binding.castVolume.setMax(VOLUME_STEPS);
-        binding.castVolume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(final SeekBar seekBar, final int progress,
-                                          final boolean fromUser) {
-                // nothing is sent until the finger is lifted
-            }
-
-            @Override
-            public void onStartTrackingTouch(final SeekBar seekBar) {
-                changingVolume = true;
-            }
-
-            @Override
-            public void onStopTrackingTouch(final SeekBar seekBar) {
-                changingVolume = false;
-                cast.setVolume(seekBar.getProgress() / (double) VOLUME_STEPS);
-            }
-        });
-    }
-
     @Override
     protected void onStart() {
         super.onStart();
@@ -226,10 +201,6 @@ public final class CastControlActivity extends AppCompatActivity
         enable(binding.castPrevious, active && cast.hasPrevious());
         enable(binding.castNext, active && cast.hasNext());
         binding.castTimeline.setEnabled(active && cast.getDuration() > 0);
-        binding.castVolume.setEnabled(active);
-        if (!changingVolume && cast.isVolumeKnown()) {
-            binding.castVolume.setProgress((int) Math.round(cast.getVolume() * VOLUME_STEPS));
-        }
         updateProgress();
     }
 
