@@ -101,6 +101,9 @@ public final class CastService extends Service implements CastSession.Observer {
             public void onCustomAction(final String action, final android.os.Bundle extras) {
                 if (ACTION_STOP.equals(action)) {
                     cast.stop();
+                } else if (ACTION_POWER_OFF.equals(action)) {
+                    cast.stop();
+                    CastTv.powerOff(CastService.this);
                 }
             }
         });
@@ -210,6 +213,10 @@ public final class CastService extends Service implements CastSession.Observer {
                         (long) (cast.getPosition() * 1000), moving ? 1 : 0)
                 .addCustomAction(ACTION_STOP, getString(R.string.cast_stop),
                         R.drawable.ic_close)
+                // the controls of the system, as in Android 13, show the actions of the session
+                // and not the ones of the notification
+                .addCustomAction(ACTION_POWER_OFF, getString(R.string.cast_power_off),
+                        R.drawable.ic_cast_power)
                 .build());
     }
 
