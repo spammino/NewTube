@@ -928,5 +928,7 @@
     <string name="cast_gesture_hint">Double tap the left or right side to skip 10 seconds</string>
     <string name="cast_timeline">Timeline</string>
     <string name="cast_stop_casting">Stop casting</string>
+    <string name="cast_power_off">Stop and turn off the TV</string>
+    <string name="cast_tv_app_missing">Sky Glass Power is not installed: only the cast was stopped</string>
     <string name="player_minimize">Minimize</string>
 </resources>

@@ -868,5 +868,7 @@
     <string name="cast_gesture_hint">Doppio tocco a sinistra o a destra per saltare 10 secondi</string>
     <string name="cast_timeline">Avanzamento</string>
     <string name="cast_stop_casting">Interrompi trasmissione</string>
+    <string name="cast_power_off">Interrompi e spegni la TV</string>
+    <string name="cast_tv_app_missing">Sky Glass Power non è installata: ho interrotto solo il cast</string>
     <string name="player_minimize">Riduci a icona</string>
 </resources>

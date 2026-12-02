@@ -43,6 +43,7 @@ public final class CastService extends Service implements CastSession.Observer {
     private static final String ACTION_PLAY_PAUSE = "org.schabi.newpipe.cast.PLAY_PAUSE";
     private static final String ACTION_NEXT = "org.schabi.newpipe.cast.NEXT";
     private static final String ACTION_STOP = "org.schabi.newpipe.cast.STOP";
+    private static final String ACTION_POWER_OFF = "org.schabi.newpipe.cast.POWER_OFF";
     private static final int VOLUME_STEPS = 20;
 
     private final CastSession cast = CastSession.get();
@@ -149,6 +150,9 @@ public final class CastService extends Service implements CastSession.Observer {
             cast.next();
         } else if (ACTION_STOP.equals(action)) {
             cast.stop();
+        } else if (ACTION_POWER_OFF.equals(action)) {
+            cast.stop();
+            CastTv.powerOff(this);
         }
         onCastChanged();
         return START_NOT_STICKY;
@@ -228,6 +232,8 @@ public final class CastService extends Service implements CastSession.Observer {
                         : action(R.drawable.ic_play_arrow, R.string.play, ACTION_PLAY_PAUSE))
                 .addAction(action(R.drawable.ic_next, R.string.cast_next, ACTION_NEXT))
                 .addAction(action(R.drawable.ic_close, R.string.cast_stop, ACTION_STOP))
+                .addAction(action(R.drawable.ic_cast_power, R.string.cast_power_off,
+                        ACTION_POWER_OFF))
                 .setStyle(new androidx.media.app.NotificationCompat.MediaStyle()
                         .setMediaSession(mediaSession.getSessionToken())
                         .setShowActionsInCompactView(0, 1, 2))
