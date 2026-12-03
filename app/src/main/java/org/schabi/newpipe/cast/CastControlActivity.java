@@ -78,6 +78,11 @@ public final class CastControlActivity extends AppCompatActivity
             cast.stop();
             leave();
         });
+        binding.castPowerOff.setOnClickListener(v -> {
+            cast.stop();
+            CastTv.powerOff(this);
+            leave();
+        });
         setUpGestures();
         setUpTimeline();
     }
